@@ -159,6 +159,10 @@ func (b *Book) insertRestingOrder(order *Order) {
 		// price level exists, just add order to the end of the list
 		nodeWithNewOrder = priceLvl.Orders.PushBack(order)
 	}
+	_, ok = b.orders[order.ID]
+	if ok {
+		panic(fmt.Sprintf("same order id: %s", order.ID))
+	}
 	b.orders[order.ID] = deletableNode{
 		node: nodeWithNewOrder,
 		list: priceLvl.Orders,
