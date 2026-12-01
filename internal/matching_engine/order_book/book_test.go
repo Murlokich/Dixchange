@@ -468,6 +468,100 @@ func TestBook_CancelOrder_DoubleCancellation(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// Two orders on the same price level; partially reduce the first one.
+// It keeps its place at the front of the queue with the reduced quantity, and the next match uses it.
+func TestBook_Reduce_Partial(t *testing.T) {
+	const fixedPrice = 100
+
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	orders := prepOrders([]orderInput{
+		{side: entity.SellSide, price: fixedPrice, quantity: 10},
+		{side: entity.SellSide, price: fixedPrice, quantity: 10},
+	})
+	for _, order := range orders {
+		addRestingOrder(t, book, order)
+	}
+
+	ok, err := book.Reduce(orders[0].ID, 3)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	checkStepTopSideQuantity(t, *book, 7, entity.SellSide)
+	pl, ok := book.asks.Get(PriceLevel{Price: fixedPrice})
+	require.True(t, ok)
+	assert.Equal(t, 2, pl.Orders.Len())
+	assert.ElementsMatch(t, []uuid.UUID{orders[0].ID, orders[1].ID}, slices.Collect(maps.Keys(book.orders)))
+
+	// An incoming buy for 7 consumes exactly the reduced first order.
+	buy := prepOrders([]orderInput{{side: entity.BuySide, price: fixedPrice, quantity: 7}})[0]
+	trades, err := book.AddOrder(buy)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	assert.Equal(t, orders[0].ID, trades[0].Ask.OrderID)
+	assert.Equal(t, int64(7), trades[0].Quantity)
+	checkStepTopSideQuantity(t, *book, 10, entity.SellSide)
+}
+
+// Reducing by the whole remaining quantity cancels the order; its price level goes away with it.
+func TestBook_Reduce_WholeQuantityCancels(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	order := prepOrders([]orderInput{{side: entity.BuySide, price: 100, quantity: 10}})[0]
+	addRestingOrder(t, book, order)
+
+	ok, err := book.Reduce(order.ID, 10)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Empty(t, book.orders)
+	assert.Equal(t, 0, book.bids.Len())
+}
+
+// Zero, negative and more than the remaining quantity are rejected and leave the book unchanged.
+func TestBook_Reduce_InvalidQuantity(t *testing.T) {
+	const remaining = 10
+
+	tests := []struct {
+		name     string
+		quantity int64
+		wantErr  error
+	}{
+		{name: "zero", quantity: 0, wantErr: ErrInvalidReduceQuantity},
+		{name: "negative", quantity: -1, wantErr: ErrInvalidReduceQuantity},
+		{name: "more than remaining", quantity: remaining + 1, wantErr: ErrOrderOverReduce},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			book := NewBook(&config.OrderBook{B: 8}, testPair)
+			order := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: remaining}})[0]
+			addRestingOrder(t, book, order)
+
+			ok, err := book.Reduce(order.ID, tt.quantity)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.False(t, ok)
+			assert.Equal(t, int64(remaining), order.RemainingQuantity)
+			assert.Contains(t, book.orders, order.ID)
+			assert.Equal(t, 1, book.asks.Len())
+		})
+	}
+}
+
+func TestBook_Reduce_UnknownOrder(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	id, err := uuid.NewV7()
+	require.NoError(t, err)
+
+	ok, err := book.Reduce(id, 1)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+// Adds an order that is expected to rest in the book without matching anything.
+func addRestingOrder(t *testing.T, book *Book, order *Order) {
+	t.Helper()
+	trades, err := book.AddOrder(order)
+	require.NoError(t, err)
+	require.Empty(t, trades)
+}
+
 // Main logic which checks order book state after each step and its final state.
 func testSteps(t *testing.T, tc *testCase) {
 	book := NewBook(&config.OrderBook{B: 8}, testPair)

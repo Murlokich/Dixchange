@@ -13,6 +13,8 @@ import (
 var (
 	ErrInvalidTypeInList      = errors.New("List doesn't store Order type object")
 	ErrBestAskInvariantBroken = errors.New("No best ask found inside the loop")
+	ErrInvalidReduceQuantity  = errors.New("Reduce quantity must be positive")
+	ErrOrderOverReduce        = errors.New("Reduce for more than remaining quantity called for order")
 )
 
 type deletableNode struct {
@@ -81,6 +83,30 @@ func (b *Book) CancelOrder(id uuid.UUID) (bool, error) {
 	if !ok {
 		return false, fmt.Errorf("delete price level: %d", order.Price)
 	}
+	return true, nil
+}
+
+// Reduce lowers the remaining quantity of a resting order by quantity, keeping its place in the queue
+// (a partial cancel). Reducing by the whole remaining quantity cancels the order. Returns false if the
+// order is not in the book. Used for replaying feed data in tests; not part of the business logic.
+func (b *Book) Reduce(id uuid.UUID, quantity int64) (bool, error) {
+	nodeInfo, ok := b.orders[id]
+	if !ok {
+		return false, nil
+	}
+	order, ok := nodeInfo.node.Value.(*Order)
+	if !ok {
+		return false, ErrInvalidTypeInList
+	}
+	switch {
+	case quantity <= 0:
+		return false, ErrInvalidReduceQuantity
+	case quantity > order.RemainingQuantity:
+		return false, ErrOrderOverReduce
+	case quantity == order.RemainingQuantity:
+		return b.CancelOrder(id)
+	}
+	order.RemainingQuantity -= quantity
 	return true, nil
 }
 
