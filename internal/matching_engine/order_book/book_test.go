@@ -554,6 +554,91 @@ func TestBook_Reduce_UnknownOrder(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// Two asks on the same price level; replace the first one at the same price.
+// The replacement loses the queue position: it rests behind the order that was second.
+func TestBook_Replace_LosesQueuePosition(t *testing.T) {
+	const fixedPrice = 100
+
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	orders := prepOrders([]orderInput{
+		{side: entity.SellSide, price: fixedPrice, quantity: 10},
+		{side: entity.SellSide, price: fixedPrice, quantity: 20},
+		{side: entity.SellSide, price: fixedPrice, quantity: 5}, // replacement of the first order
+	})
+	addRestingOrder(t, book, orders[0])
+	addRestingOrder(t, book, orders[1])
+
+	trades, err := book.Replace(orders[0].ID, orders[2])
+	require.NoError(t, err)
+	assert.Empty(t, trades)
+
+	checkStepTopSideQuantity(t, *book, 20, entity.SellSide)
+	pl, ok := book.asks.Get(PriceLevel{Price: fixedPrice})
+	require.True(t, ok)
+	assert.Equal(t, 2, pl.Orders.Len())
+	assert.ElementsMatch(t, []uuid.UUID{orders[1].ID, orders[2].ID}, slices.Collect(maps.Keys(book.orders)))
+}
+
+// Replace one ask at a new price: its old price level goes away and the new one holds the replacement.
+func TestBook_Replace_ToNewPriceLevel(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	orders := prepOrders([]orderInput{
+		{side: entity.SellSide, price: 100, quantity: 10},
+		{side: entity.SellSide, price: 101, quantity: 10},
+	})
+	addRestingOrder(t, book, orders[0])
+
+	trades, err := book.Replace(orders[0].ID, orders[1])
+	require.NoError(t, err)
+	assert.Empty(t, trades)
+
+	_, ok := book.asks.Get(PriceLevel{Price: 100})
+	assert.False(t, ok)
+	pl, ok := book.asks.Get(PriceLevel{Price: 101})
+	require.True(t, ok)
+	assert.Equal(t, 1, pl.Orders.Len())
+	assert.ElementsMatch(t, []uuid.UUID{orders[1].ID}, slices.Collect(maps.Keys(book.orders)))
+}
+
+// A resting bid at 100 and an ask at 105; the ask is replaced by an ask at 100.
+// The replacement crosses the bid and matches like any incoming order; Replace returns its trades.
+func TestBook_Replace_CrossingReplacementTrades(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	orders := prepOrders([]orderInput{
+		{side: entity.BuySide, price: 100, quantity: 10},
+		{side: entity.SellSide, price: 105, quantity: 4},
+		{side: entity.SellSide, price: 100, quantity: 4}, // replacement of the ask
+	})
+	addRestingOrder(t, book, orders[0])
+	addRestingOrder(t, book, orders[1])
+
+	trades, err := book.Replace(orders[1].ID, orders[2])
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	assert.Equal(t, orders[0].ID, trades[0].Bid.OrderID)
+	assert.Equal(t, orders[2].ID, trades[0].Ask.OrderID)
+	assert.Equal(t, int64(100), trades[0].Price)
+	assert.Equal(t, int64(4), trades[0].Quantity)
+
+	checkStepTopSideQuantity(t, *book, 6, entity.BuySide)
+	assert.Equal(t, 0, book.asks.Len())
+	assert.ElementsMatch(t, []uuid.UUID{orders[0].ID}, slices.Collect(maps.Keys(book.orders)))
+}
+
+// Replacing an order that is not in the book is an error, and the replacement is not added.
+func TestBook_Replace_UnknownOrder(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	id, err := uuid.NewV7()
+	require.NoError(t, err)
+	replacement := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: 10}})[0]
+
+	trades, err := book.Replace(id, replacement)
+	require.ErrorIs(t, err, ErrReplaceUnknownOrder)
+	assert.Nil(t, trades)
+	assert.Empty(t, book.orders)
+	assert.Equal(t, 0, book.asks.Len())
+}
+
 // Adds an order that is expected to rest in the book without matching anything.
 func addRestingOrder(t *testing.T, book *Book, order *Order) {
 	t.Helper()

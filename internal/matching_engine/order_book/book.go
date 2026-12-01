@@ -15,6 +15,7 @@ var (
 	ErrBestAskInvariantBroken = errors.New("No best ask found inside the loop")
 	ErrInvalidReduceQuantity  = errors.New("Reduce quantity must be positive")
 	ErrOrderOverReduce        = errors.New("Reduce for more than remaining quantity called for order")
+	ErrReplaceUnknownOrder    = errors.New("Replace called for an order that is not in the book")
 )
 
 type deletableNode struct {
@@ -108,6 +109,25 @@ func (b *Book) Reduce(id uuid.UUID, quantity int64) (bool, error) {
 	}
 	order.RemainingQuantity -= quantity
 	return true, nil
+}
+
+// Replace cancels the resting order id and adds order in its place: the new order goes through normal matching
+// and, if not fully filled, rests at the back of its price level's queue. Returns the trades produced by the add.
+// Used for replaying feed data in tests; not part of the business logic.
+// TODO: think of atomicity (if the add fails, the cancelled order is already gone).
+func (b *Book) Replace(id uuid.UUID, order *Order) ([]Trade, error) {
+	ok, err := b.CancelOrder(id)
+	if err != nil {
+		return nil, errors.Wrap(err, "cancel replaced order")
+	}
+	if !ok {
+		return nil, ErrReplaceUnknownOrder
+	}
+	trades, err := b.AddOrder(order)
+	if err != nil {
+		return nil, errors.Wrap(err, "add replacing order")
+	}
+	return trades, nil
 }
 
 func NewBook(cfg *config.OrderBook, pair entity.Pair) *Book {
