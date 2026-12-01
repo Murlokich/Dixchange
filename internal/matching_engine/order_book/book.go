@@ -130,6 +130,25 @@ func (b *Book) Replace(id uuid.UUID, order *Order) ([]Trade, error) {
 	return trades, nil
 }
 
+// GetBestPriceLevelStats returns the price, total size and order count of the best bid and the best ask;
+// an empty side is the zero value. Used for checking replays against the Nasdaq BBO table in tests.
+func (b *Book) GetBestPriceLevelStats() (BestPriceLevelStats, error) {
+	var stats BestPriceLevelStats
+	if bestBid, ok := b.bids.getBestPriceLevel(); ok {
+		var err error
+		if stats.BestBid, err = bestBid.GetStats(); err != nil {
+			return BestPriceLevelStats{}, errors.Wrap(err, "best bid stats")
+		}
+	}
+	if bestAsk, ok := b.asks.getBestPriceLevel(); ok {
+		var err error
+		if stats.BestAsk, err = bestAsk.GetStats(); err != nil {
+			return BestPriceLevelStats{}, errors.Wrap(err, "best ask stats")
+		}
+	}
+	return stats, nil
+}
+
 func NewBook(cfg *config.OrderBook, pair entity.Pair) *Book {
 	return &Book{
 		pair:   pair,

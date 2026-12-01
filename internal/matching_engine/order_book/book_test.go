@@ -639,6 +639,72 @@ func TestBook_Replace_UnknownOrder(t *testing.T) {
 	assert.Equal(t, 0, book.asks.Len())
 }
 
+// An empty book has no best levels: both sides are the zero value, like an empty side in the BBO table.
+func TestBook_GetBestPriceLevelStats_EmptyBook(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+
+	stats, err := book.GetBestPriceLevelStats()
+	require.NoError(t, err)
+	assert.Equal(t, BestPriceLevelStats{}, stats)
+}
+
+// Only bids in the book: the ask side is the zero value.
+func TestBook_GetBestPriceLevelStats_OneSideEmpty(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	addRestingOrder(t, book, prepOrders([]orderInput{{side: entity.BuySide, price: 100, quantity: 10}})[0])
+
+	stats, err := book.GetBestPriceLevelStats()
+	require.NoError(t, err)
+	assert.Equal(t, PriceLevelStats{Price: 100, Size: 10, Count: 1}, stats.BestBid)
+	assert.Equal(t, PriceLevelStats{}, stats.BestAsk)
+}
+
+// Two levels on each side: the stats come from the top level only, with the sizes summed and the orders counted.
+// Afterwards a partial fill and a reduce lower the best bid's size, and using up the best ask level makes the
+// next level the best one.
+func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
+	book := NewBook(&config.OrderBook{B: 8}, testPair)
+	orders := prepOrders([]orderInput{
+		{side: entity.BuySide, price: 100, quantity: 10},
+		{side: entity.BuySide, price: 100, quantity: 5},
+		{side: entity.BuySide, price: 99, quantity: 7},
+		{side: entity.SellSide, price: 105, quantity: 3},
+		{side: entity.SellSide, price: 106, quantity: 8},
+	})
+	for _, order := range orders {
+		addRestingOrder(t, book, order)
+	}
+
+	stats, err := book.GetBestPriceLevelStats()
+	require.NoError(t, err)
+	assert.Equal(t, BestPriceLevelStats{
+		BestBid: PriceLevelStats{Price: 100, Size: 15, Count: 2},
+		BestAsk: PriceLevelStats{Price: 105, Size: 3, Count: 1},
+	}, stats)
+
+	// A sell for 4 at 100 fills part of the first bid (10 -> 6), then the second bid is reduced by 2 (5 -> 3).
+	sell := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: 4}})[0]
+	trades, err := book.AddOrder(sell)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	ok, err := book.Reduce(orders[1].ID, 2)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// A buy for 3 at 105 uses up the best ask level, so 106 becomes the best ask.
+	buy := prepOrders([]orderInput{{side: entity.BuySide, price: 105, quantity: 3}})[0]
+	trades, err = book.AddOrder(buy)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+
+	stats, err = book.GetBestPriceLevelStats()
+	require.NoError(t, err)
+	assert.Equal(t, BestPriceLevelStats{
+		BestBid: PriceLevelStats{Price: 100, Size: 9, Count: 2},
+		BestAsk: PriceLevelStats{Price: 106, Size: 8, Count: 1},
+	}, stats)
+}
+
 // Adds an order that is expected to rest in the book without matching anything.
 func addRestingOrder(t *testing.T, book *Book, order *Order) {
 	t.Helper()
