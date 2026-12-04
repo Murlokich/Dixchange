@@ -1,9 +1,11 @@
 // Command validation replays the binary input files exported by nasdaq-data/eda.ipynb ("Export for the Go test
 // runner": one <SYMBOL>_messages.bin and one <SYMBOL>_bbo.bin per selected symbol) through the order book and
 // checks the book's top of book against the Nasdaq BBO table after every event, before the book is benchmarked.
+// Every symbol is replayed once per price-level structure (see structures), each time into a new book.
 package main
 
 import (
+	"container/list"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,13 +16,17 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 	"unsafe"
 
 	"github.com/google/uuid"
 
-	"github.com/Murlokich/Dixchange/internal/config"
+	"github.com/Murlokich/Dixchange/ds/array"
+	"github.com/Murlokich/Dixchange/ds/avltree"
+	"github.com/Murlokich/Dixchange/ds/btree"
+	"github.com/Murlokich/Dixchange/ds/googlebtree"
+	"github.com/Murlokich/Dixchange/ds/rbtree"
+	"github.com/Murlokich/Dixchange/ds/skiplist"
 	"github.com/Murlokich/Dixchange/internal/domain/entity"
 	"github.com/Murlokich/Dixchange/internal/matching_engine/engine"
 	orderbook "github.com/Murlokich/Dixchange/internal/matching_engine/order_book"
@@ -71,8 +77,18 @@ const (
 	// (run from there).
 	inputDir = "nasdaq-data/data/input"
 
-	// bookDegree is the B-tree degree of the replayed books (the config default).
+	// bookDegree is the degree of both B-trees (google/btree and ds/btree), the config default.
 	bookDegree = 8
+
+	// skipListMaxLevel caps the skip list's towers: about log4 of the number of price levels on a side (AMZN has
+	// ~11,600 distinct prices over the day, log4 of that is ~6.8). skipListSeed makes the tower heights reproducible.
+	skipListMaxLevel = 8
+	skipListSeed     = 1
+
+	// oneDollar and centTick are in 1/10,000 USD. Reg NMS (Rule 612): orders priced from $1 up are in whole cents,
+	// orders below $1 may use $0.0001 steps. The array's segments follow this grid.
+	oneDollar = 10_000
+	centTick  = 100
 
 	// thresholdExecutionOrderMappingAMZN is the seq up to which AMZN's executions (E) are applied as reductions of the
 	// resting order the feed executed: no incoming order is replayed and no trade is checked. Later AMZN executions, and
@@ -120,11 +136,11 @@ func main() {
 		log.Fatalf("no *_messages.bin files in %s", inputDir)
 	}
 
-	results := make([]result, 0, len(messageFiles))
+	results := make([]result, 0, len(messageFiles)*len(structures()))
 	for _, messagesPath := range messageFiles {
 		symbol := strings.TrimSuffix(filepath.Base(messagesPath), "_messages.bin")
 		bboPath := filepath.Join(inputDir, symbol+"_bbo.bin")
-		results = append(results, validateSymbol(symbol, messagesPath, bboPath))
+		results = append(results, validateSymbol(symbol, messagesPath, bboPath)...)
 	}
 
 	if err := printResults(os.Stdout, results); err != nil {
@@ -137,14 +153,17 @@ func main() {
 	}
 }
 
-// result is the outcome of replaying one symbol: how far the replay got and why it stopped, if it did.
+// result is the outcome of replaying one symbol on one structure: how far the replay got and why it stopped, if it
+// did.
 type result struct {
-	symbol   string
-	events   int // events in the file
-	quotes   int // BBO rows in the file
-	progress progress
-	duration time.Duration
-	err      error
+	symbol     string
+	structure  string
+	skipReason string // set if the structure could not be built for the symbol; the replay did not run
+	events     int    // events in the file
+	quotes     int    // BBO rows in the file
+	progress   progress
+	duration   time.Duration
+	err        error
 }
 
 // progress counts what the replay got through before it finished or stopped at a mismatch.
@@ -154,16 +173,20 @@ type progress struct {
 	quotesMatched int // BBO rows that matched the book
 }
 
-// validateSymbol replays the symbol's events through a new book and compares the book with every BBO row.
-func validateSymbol(symbol, messagesPath, bboPath string) result {
-	r := result{symbol: symbol}
-	r.err = replayFiles(&r, messagesPath, bboPath)
-	return r
+// validateSymbol replays the symbol's events on every structure and compares each book with every BBO row: one result
+// per structure. If the input files cannot be read, a single result carries that error.
+func validateSymbol(symbol, messagesPath, bboPath string) []result {
+	results := make([]result, 0, len(structures()))
+	if err := replayFiles(symbol, messagesPath, bboPath, &results); err != nil {
+		results = append(results, result{symbol: symbol, structure: "-", err: err})
+	}
+	return results
 }
 
-// replayFiles maps both input files of r.symbol into memory, replays them and fills in r's counts, progress and
-// duration. The files are released when it returns, even after a failure.
-func replayFiles(r *result, messagesPath, bboPath string) (err error) {
+// replayFiles maps both input files of symbol into memory and replays them once per structure, appending the results
+// to results. It returns only errors of the input files; a replay that stops is reported in its result. The files are
+// released when it returns, even after a failure.
+func replayFiles(symbol, messagesPath, bboPath string, results *[]result) (err error) {
 	messagesData, releaseMessages, err := mapFileToMemory(messagesPath)
 	if err != nil {
 		return err
@@ -184,13 +207,125 @@ func replayFiles(r *result, messagesPath, bboPath string) (err error) {
 	if err != nil {
 		return fmt.Errorf("%s: %w", bboPath, err)
 	}
-	r.events, r.quotes = len(events), len(quotes)
+
+	prices := priceRangeOf(events)
+	for _, s := range structures() {
+		*results = append(*results, replayOn(s, prices, symbol, events, quotes))
+	}
+	return nil
+}
+
+// replayOn replays the events into a new book built on structure s.
+func replayOn(s structure, prices priceRange, symbol string, events []Event, quotes []BBO) result {
+	r := result{symbol: symbol, structure: s.name, events: len(events), quotes: len(quotes)}
+	asks, err := s.newLevels(prices, false)
+	if err != nil {
+		r.skipReason = err.Error()
+		return r
+	}
+	bids, err := s.newLevels(prices, true)
+	if err != nil {
+		r.skipReason = err.Error()
+		return r
+	}
 
 	start := time.Now()
-	book := orderbook.NewBook(&config.OrderBook{B: bookDegree}, entity.Pair{})
-	r.progress, err = replay(book, events, quotes, r.symbol)
+	book := orderbook.NewBook(entity.Pair{}, asks, bids)
+	r.progress, r.err = replay(book, events, quotes, symbol)
 	r.duration = time.Since(start)
-	return err
+	return r
+}
+
+// structure is a price-level structure the book is validated on. newLevels creates an empty instance for one side of
+// a symbol's book: prices are the prices the symbol's orders rest at, bestIsMax is true for the bid side. An error
+// means the structure
+// cannot be built for the symbol, and the symbol is skipped for it.
+type structure struct {
+	name      string
+	newLevels func(prices priceRange, bestIsMax bool) (orderbook.PriceLevels, error)
+}
+
+// structures lists every price-level structure, google/btree (the one the app uses) first.
+func structures() []structure {
+	return []structure{
+		{name: "google/btree", newLevels: func(priceRange, bool) (orderbook.PriceLevels, error) {
+			return googlebtree.New[int64, *list.List](bookDegree), nil
+		}},
+		{name: "btree", newLevels: func(priceRange, bool) (orderbook.PriceLevels, error) {
+			return btree.New[int64, *list.List](bookDegree), nil
+		}},
+		{name: "rbtree", newLevels: func(priceRange, bool) (orderbook.PriceLevels, error) {
+			return rbtree.New[int64, *list.List](), nil
+		}},
+		{name: "avltree", newLevels: func(priceRange, bool) (orderbook.PriceLevels, error) {
+			return avltree.New[int64, *list.List](), nil
+		}},
+		// The best price sits at the head of the list: ascending for asks, descending for bids.
+		{name: "skiplist", newLevels: func(_ priceRange, bestIsMax bool) (orderbook.PriceLevels, error) {
+			return skiplist.New[int64, *list.List](skipListMaxLevel, skipListSeed, !bestIsMax), nil
+		}},
+		{name: "array", newLevels: func(prices priceRange, _ bool) (orderbook.PriceLevels, error) {
+			if prices.offCent > 0 {
+				return nil, fmt.Errorf("%s prices from $1 up are not in whole cents, so they are off the Reg NMS grid",
+					formatCount(prices.offCent))
+			}
+			return array.New[*list.List](regNMSSegments(prices.min, prices.max)...), nil
+		}},
+	}
+}
+
+// priceRange describes the prices of the orders a symbol's events can put on the book: the lowest and the highest,
+// and how many are off the Reg NMS grid (from $1 up but not in whole cents).
+type priceRange struct {
+	min, max int64
+	offCent  int
+}
+
+// priceRangeOf returns the price range of the events that can put an order on the book: the adds and replaces that
+// applyEvent applies. Replayed executions take the price of the order they execute, so they stay in the range.
+func priceRangeOf(events []Event) priceRange {
+	var prices priceRange
+	first := true
+	for i := range events {
+		event := &events[i]
+		if !addsToBook(event) {
+			continue
+		}
+		if event.Price >= oneDollar && event.Price%centTick != 0 {
+			prices.offCent++
+		}
+		if first {
+			prices.min, prices.max, first = event.Price, event.Price, false
+			continue
+		}
+		prices.min = min(prices.min, event.Price)
+		prices.max = max(prices.max, event.Price)
+	}
+	return prices
+}
+
+// regNMSSegments returns the Reg NMS price grid clipped to [minPrice, maxPrice]: $0.0001 steps below $1 and $0.01
+// steps from $1 up, one segment each, leaving out a segment the range does not reach. Both prices must be on the grid.
+func regNMSSegments(minPrice, maxPrice int64) []array.Segment {
+	segments := make([]array.Segment, 0, 2) //nolint:mnd // at most the two segments of the grid
+	if minPrice < oneDollar {
+		segments = append(segments, array.Segment{MinKey: minPrice, MaxKey: min(maxPrice, oneDollar-1), Tick: 1})
+	}
+	if maxPrice >= oneDollar {
+		segments = append(segments, array.Segment{MinKey: max(minPrice, oneDollar), MaxKey: maxPrice, Tick: centTick})
+	}
+	return segments
+}
+
+// addsToBook reports whether applyEvent puts the event's order on the book: an add or replace with a known side and
+// a non-zero size and price.
+func addsToBook(event *Event) bool {
+	switch event.Type {
+	case 'A', 'F', 'U':
+		return event.Side != 'N' && event.Size != 0 && event.Price != 0
+	default:
+		return false
+	}
 }
 
 // replay walks events and BBO rows in seq order: each event is applied to the book and each BBO row is compared
@@ -222,29 +357,77 @@ func replay(book OrderBook, events []Event, quotes []BBO, symbol string) (progre
 	return p, nil
 }
 
-// printResults writes one table row per symbol, then the reason for every failure.
+// printResults writes one block per symbol: the symbol, a table with one row per structure, and the reason for every
+// failure and skip. The columns are aligned across all blocks.
 func printResults(w io.Writer, results []result) error {
+	const indent = "  "
+	header := []string{"STRUCTURE", "STATUS", "EVENTS APPLIED", "SKIPPED EVENTS", "BBO ROWS MATCHED", "TIME"}
+	rows := make([][]string, len(results))
+	widths := make([]int, len(header))
+	for i, cell := range header {
+		widths[i] = len(cell)
+	}
+	for i, r := range results {
+		rows[i] = r.cells()
+		for j, cell := range rows[i] {
+			widths[j] = max(widths[j], len(cell))
+		}
+	}
+
+	var b strings.Builder
+	for start := 0; start < len(results); {
+		end := start + 1
+		for end < len(results) && results[end].symbol == results[start].symbol {
+			end++
+		}
+		if start > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(results[start].symbol + "\n")
+		writeRow(&b, indent, header, widths)
+		for i := start; i < end; i++ {
+			writeRow(&b, indent, rows[i], widths)
+		}
+		for _, r := range results[start:end] {
+			switch {
+			case r.err != nil:
+				fmt.Fprintf(&b, "%s%s failed: %v\n", indent, r.structure, r.err)
+			case r.skipReason != "":
+				fmt.Fprintf(&b, "%s%s skipped: %s\n", indent, r.structure, r.skipReason)
+			}
+		}
+		start = end
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// cells returns the result's table row, without the symbol.
+func (r result) cells() []string {
+	status := "OK"
+	switch {
+	case r.err != nil:
+		status = "FAILED"
+	case r.skipReason != "":
+		status = "SKIPPED"
+	}
+	return []string{
+		r.structure, status, share(r.progress.eventsDone, r.events), formatCount(r.progress.skipped),
+		share(r.progress.quotesMatched, r.quotes), r.duration.Round(time.Millisecond).String(),
+	}
+}
+
+// writeRow writes the cells after indent, each padded to its column's width plus a gap, the last one unpadded.
+func writeRow(b *strings.Builder, indent string, cells []string, widths []int) {
 	const columnGap = 2
-	table := tabwriter.NewWriter(w, 0, 0, columnGap, ' ', 0)
-	fmt.Fprintln(table, "SYMBOL\tSTATUS\tEVENTS APPLIED\tSKIPPED\tBBO ROWS MATCHED\tTIME")
-	for _, r := range results {
-		status := "OK"
-		if r.err != nil {
-			status = "FAILED"
-		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%v\n", r.symbol, status,
-			share(r.progress.eventsDone, r.events), formatCount(r.progress.skipped),
-			share(r.progress.quotesMatched, r.quotes), r.duration.Round(time.Millisecond))
-	}
-	if err := table.Flush(); err != nil {
-		return err
-	}
-	for _, r := range results {
-		if r.err != nil {
-			fmt.Fprintf(w, "\n%s: %v\n", r.symbol, r.err)
+	b.WriteString(indent)
+	for i, cell := range cells {
+		b.WriteString(cell)
+		if i < len(cells)-1 {
+			b.WriteString(strings.Repeat(" ", widths[i]-len(cell)+columnGap))
 		}
 	}
-	return nil
+	b.WriteString("\n")
 }
 
 // share formats done out of total, e.g. "1,234 / 5,678 (21.7%)".

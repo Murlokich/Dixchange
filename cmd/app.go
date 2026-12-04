@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"context"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Murlokich/Dixchange/ds/googlebtree"
 	"github.com/Murlokich/Dixchange/internal/auth/adapter/crypto/argon2"
 	"github.com/Murlokich/Dixchange/internal/auth/adapter/jwt"
 	authSQL "github.com/Murlokich/Dixchange/internal/auth/adapter/sql"
@@ -156,7 +158,9 @@ func run(log pkg.Logger) error {
 	if !ok {
 		return fmt.Errorf("market cache pair %d doesn't exist", defaultMarketPairID)
 	}
-	orderBook := orderbook.NewBook(&cfg.OrderBookConfig, defaultPair)
+	orderBook := orderbook.NewBook(defaultPair,
+		googlebtree.New[int64, *list.List](cfg.OrderBookConfig.B),
+		googlebtree.New[int64, *list.List](cfg.OrderBookConfig.B))
 	commandBus := commandbus.NewCommandBus(&cfg.CommandBusConfig)
 	eventBus := eventbus.NewEventBus(&cfg.EventBusConfig)
 

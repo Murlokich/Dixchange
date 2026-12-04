@@ -1,6 +1,7 @@
-// Package array implements an ordered map over int64 keys in a fixed range as an array with
-// one slot per tick: a key's slot is computed from the key, and a bitset over the slots marks
-// which ones are occupied.
+// Package array implements an ordered map over int64 keys in fixed ranges as an array with one
+// slot per tick: a key's slot is computed from the key, and a bitset over the slots marks which
+// ones are occupied. The keys are given as segments, each with its own tick (e.g. a price grid
+// with finer steps below $1 than above).
 package array
 
 import (
@@ -10,12 +11,25 @@ import (
 
 const wordBits = 64
 
+// Segment is a range of keys with its own tick: the keys MinKey, MinKey+Tick, ..., MaxKey.
+type Segment struct {
+	MinKey int64
+	MaxKey int64
+	Tick   int64
+}
+
+// segment is a Segment with the slots it occupies in the array: [base, end).
+type segment struct {
+	Segment
+	base int
+	end  int
+}
+
 // Array must be created with New; the zero value is not usable.
 type Array[V any] struct {
-	minKey int64
-	maxKey int64
-	tick   int64
-	slots  []V
+	// in ascending key order, so a higher slot always holds a higher key
+	segments []segment
+	slots    []V
 	// occupied slots: bit i%wordBits of set[i/wordBits] is 1 when slots[i] holds a value
 	set    []uint64
 	length int
@@ -23,22 +37,32 @@ type Array[V any] struct {
 	last   int // slot of the largest key, -1 when empty
 }
 
-// New creates an empty array for the keys minKey, minKey+tick, ..., maxKey. Other keys are
+// New creates an empty array for the keys of the given segments. There must be at least one
+// segment, each must end on its tick, and they must be in ascending order without overlapping:
+// every segment starts above the end of the one before it. Keys between segments are allowed
+// to be missing. New panics on invalid segments. Keys that are on no segment's grid are
 // rejected: Put panics on them, Get and Delete report them as missing.
-func New[V any](minKey, maxKey, tick int64) *Array[V] {
-	if tick <= 0 || minKey > maxKey || (maxKey-minKey)%tick != 0 {
-		panic(fmt.Sprintf("array: invalid range [%v, %v] with tick %v", minKey, maxKey, tick))
+func New[V any](segments ...Segment) *Array[V] {
+	if len(segments) == 0 {
+		panic("array: no segments")
 	}
-	size := int((maxKey-minKey)/tick) + 1
-	return &Array[V]{
-		minKey: minKey,
-		maxKey: maxKey,
-		tick:   tick,
-		slots:  make([]V, size),
-		set:    make([]uint64, (size+wordBits-1)/wordBits),
-		first:  -1,
-		last:   -1,
+	a := &Array[V]{segments: make([]segment, 0, len(segments)), first: -1, last: -1}
+	size := 0
+	for i, s := range segments {
+		if s.Tick <= 0 || s.MinKey > s.MaxKey || (s.MaxKey-s.MinKey)%s.Tick != 0 {
+			panic(fmt.Sprintf("array: invalid segment [%v, %v] with tick %v", s.MinKey, s.MaxKey, s.Tick))
+		}
+		if i > 0 && s.MinKey <= segments[i-1].MaxKey {
+			panic(fmt.Sprintf("array: segment [%v, %v] does not start above the end of the one before it (%v)",
+				s.MinKey, s.MaxKey, segments[i-1].MaxKey))
+		}
+		end := size + int((s.MaxKey-s.MinKey)/s.Tick) + 1
+		a.segments = append(a.segments, segment{Segment: s, base: size, end: end})
+		size = end
 	}
+	a.slots = make([]V, size)
+	a.set = make([]uint64, (size+wordBits-1)/wordBits)
+	return a
 }
 
 func (a *Array[V]) Len() int {
@@ -59,8 +83,7 @@ func (a *Array[V]) Get(key int64) (V, bool) {
 func (a *Array[V]) Put(key int64, val V) {
 	i, ok := a.slot(key)
 	if !ok {
-		panic(fmt.Sprintf("array: key %v outside [%v, %v] or not on tick %v",
-			key, a.minKey, a.maxKey, a.tick))
+		panic(fmt.Sprintf("array: key %v is not on the grid of any segment", key))
 	}
 	a.slots[i] = val
 	if a.occupied(i) {
@@ -111,16 +134,25 @@ func (a *Array[V]) Max() (int64, V, bool) {
 	return a.entry(a.last)
 }
 
-// slot returns the index of key's slot; false if the key is outside the range or not on a tick.
+// slot returns the index of key's slot; false if the key is on no segment's grid. The segments
+// are scanned linearly: there are only a few, so this is cheaper than a binary search.
 func (a *Array[V]) slot(key int64) (int, bool) {
-	if key < a.minKey || key > a.maxKey {
-		return 0, false
+	for i := range a.segments {
+		s := &a.segments[i]
+		if key > s.MaxKey {
+			continue
+		}
+		// the segments are ascending, so a key below this one is below or between segments
+		if key < s.MinKey {
+			return 0, false
+		}
+		offset := key - s.MinKey
+		if offset%s.Tick != 0 {
+			return 0, false
+		}
+		return s.base + int(offset/s.Tick), true
 	}
-	offset := key - a.minKey
-	if offset%a.tick != 0 {
-		return 0, false
-	}
-	return int(offset / a.tick), true
+	return 0, false
 }
 
 func (a *Array[V]) occupied(i int) bool {
@@ -163,10 +195,22 @@ func (a *Array[V]) prevOccupied(i int) int {
 	return w*wordBits + wordBits - 1 - bits.LeadingZeros64(word)
 }
 
+// entry returns the key and value of slot i; false if i is -1 (no slot).
 func (a *Array[V]) entry(i int) (int64, V, bool) {
 	if i < 0 {
 		var zero V
 		return 0, zero, false
 	}
-	return a.minKey + int64(i)*a.tick, a.slots[i], true
+	return a.key(i), a.slots[i], true
+}
+
+// key returns the key of slot i, the inverse of slot.
+func (a *Array[V]) key(i int) int64 {
+	for j := range a.segments {
+		s := &a.segments[j]
+		if i < s.end {
+			return s.MinKey + int64(i-s.base)*s.Tick
+		}
+	}
+	panic(fmt.Sprintf("array: slot %d is outside the array", i))
 }

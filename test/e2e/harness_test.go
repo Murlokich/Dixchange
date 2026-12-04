@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"container/list"
 	"context"
 	"os"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 
+	"github.com/Murlokich/Dixchange/ds/googlebtree"
 	"github.com/Murlokich/Dixchange/internal/auth/adapter/crypto/argon2"
 	authSQL "github.com/Murlokich/Dixchange/internal/auth/adapter/sql"
 	"github.com/Murlokich/Dixchange/internal/config"
@@ -155,7 +157,9 @@ func (h *harness) build(t *testing.T) {
 
 	commandBus := commandbus.NewCommandBus(&h.cfg.CommandBusConfig)
 	eventBus := &trackedEventBus{EventBus: eventbus.NewEventBus(&h.cfg.EventBusConfig)}
-	book := orderbook.NewBook(&h.cfg.OrderBookConfig, pair)
+	book := orderbook.NewBook(pair,
+		googlebtree.New[int64, *list.List](h.cfg.OrderBookConfig.B),
+		googlebtree.New[int64, *list.List](h.cfg.OrderBookConfig.B))
 
 	h.pair = pair
 	h.register = register.NewUseCase(userRepo, hasher, walletRepo, marketCache, txManager)

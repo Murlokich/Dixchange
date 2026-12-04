@@ -75,6 +75,8 @@ One book per market pair (`internal/matching_engine/order_book`):
 
 - Each side is a B-tree of price levels ([google/btree](https://github.com/google/btree)),
   so the best bid and ask, insertion and removal of a level are O(log P) for P price levels.
+  The book takes any ordered map from `ds/` for each side (`NewBook`); the app builds both
+  sides with google/btree, degree from the config.
 - Each price level holds a FIFO queue (`container/list`) of resting orders, which gives
   price-time priority: better price first, then earlier arrival.
 - A map from order id to its list node removes a cancelled order from its queue in O(1),

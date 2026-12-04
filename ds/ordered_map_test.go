@@ -24,6 +24,8 @@ const (
 	// covers every key the tests put; 1001 slots, so the last word of the bitset is partial
 	arrayMinKey = 0
 	arrayMaxKey = 1000
+	// end of the first segment of the two-segment array
+	arraySplitKey = 99
 )
 
 // Every test runs on each implementation. The skip list runs in both orders, since its head
@@ -53,7 +55,14 @@ var implementations = []struct {
 		return btree.New[int64, string](8)
 	}},
 	{name: "array", create: func() orderedMap {
-		return array.New[string](arrayMinKey, arrayMaxKey, 1)
+		return array.New[string](array.Segment{MinKey: arrayMinKey, MaxKey: arrayMaxKey, Tick: 1})
+	}},
+	// the same keys in two segments, split inside a word of the bitset
+	{name: "array two segments", create: func() orderedMap {
+		return array.New[string](
+			array.Segment{MinKey: arrayMinKey, MaxKey: arraySplitKey, Tick: 1},
+			array.Segment{MinKey: arraySplitKey + 1, MaxKey: arrayMaxKey, Tick: 1},
+		)
 	}},
 }
 

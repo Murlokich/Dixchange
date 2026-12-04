@@ -1,8 +1,9 @@
 package orderbook
 
 import (
-	"cmp"
 	"container/list"
+
+	"github.com/Murlokich/Dixchange/ds"
 )
 
 type PriceLevel struct {
@@ -38,17 +39,28 @@ func (pl PriceLevel) GetStats() (PriceLevelStats, error) {
 	return PriceLevelStats{Price: pl.Price, Size: size, Count: pl.Orders.Len()}, nil
 }
 
-func less(x, y PriceLevel) bool {
-	return cmp.Less(x.Price, y.Price)
+// PriceLevels is the price-level structure of one side of the book: price -> queue of the orders resting at that
+// price, oldest first. Any ds.OrderedMap fits; the book is built with one per side (see NewBook).
+type PriceLevels = ds.OrderedMap[int64, *list.List]
+
+// bookSide is one side of the book: its price levels and which end of them is the best price (the lowest ask, the
+// highest bid). It lets the matching code be the same for both sides.
+type bookSide struct {
+	levels    PriceLevels
+	bestIsMax bool
 }
 
-// Introduced to unify asks and bids structures
-// to provide getBestPriceLevel for side agnostic matchOrder method
-type bookSide interface {
-	getBestPriceLevel() (PriceLevel, bool)
-
-	Len() int
-	Get(PriceLevel) (PriceLevel, bool)
-	Delete(item PriceLevel) (PriceLevel, bool)
-	ReplaceOrInsert(PriceLevel) (PriceLevel, bool)
+// best returns the side's best price level; false if the side is empty.
+func (s *bookSide) best() (PriceLevel, bool) {
+	var (
+		price  int64
+		orders *list.List
+		ok     bool
+	)
+	if s.bestIsMax {
+		price, orders, ok = s.levels.Max()
+	} else {
+		price, orders, ok = s.levels.Min()
+	}
+	return PriceLevel{Price: price, Orders: orders}, ok
 }

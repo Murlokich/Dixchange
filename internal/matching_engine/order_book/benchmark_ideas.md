@@ -5,13 +5,13 @@ implemented, benchmarked and compared, not decisions.
 
 ## Current state
 
-- `sides.go`: `PriceLevel`, `less` and the `bookSide` interface (code that doesn't depend on
-  the data structure).
-- `btree.go`: `asks` / `bids` wrapping `google/btree.BTreeG[PriceLevel]`; best ask = `Min`,
-  best bid = `Max`.
-- `BTreeG` compares through the `less` func value: an indirect, non-inlinable call on every
-  comparison. Keep it as the library baseline, and note this cost when comparing it with
-  the structures written here.
+- `ds/`: every structure implements `ds.OrderedMap[K, V]` (idea 1, generic K/V); the book uses
+  them as `orderbook.PriceLevels` = `ds.OrderedMap[int64, *list.List]`.
+- `ds/googlebtree`: adapts `google/btree.BTreeG` to `ds.OrderedMap`, the library baseline.
+  `BTreeG` compares through a func value: an indirect, non-inlinable call on every
+  comparison. Note this cost when comparing it with the structures written here.
+- `sides.go`: `PriceLevel`, `PriceLevels` and `bookSide` (`levels` + `bestIsMax`), i.e.
+  idea 3a below. `NewBook(pair, asks, bids)` takes the two structures from the caller.
 
 ## Common to all ideas
 
