@@ -1,4 +1,4 @@
-.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay gen lint infra-up rebuild-up up down
+.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay gen lint infra-up rebuild-up up down
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -53,7 +53,10 @@ fuzz-replay: ## Run one saved fuzz input against all the ordered maps: make fuzz
 	@go test ./ds -run='FuzzOrderedMap/$(CASE)' -count=1 -v
 
 validate-replay: ## Replay the Nasdaq input files on every order book structure and check them against the BBO
-	@go run ./engine_benchmarking/
+	@go run ./engine_benchmarking/cmd/validate
+
+analyze-replay: ## Count the order book's calls to its price-level structure per symbol, in 4 event segments
+	@go run ./engine_benchmarking/cmd/analyze
 
 gen: ## Generate code: sqlc
 	@sqlc generate

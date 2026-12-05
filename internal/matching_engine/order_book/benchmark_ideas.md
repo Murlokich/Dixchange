@@ -60,6 +60,70 @@ number of indirect calls per operation.
   methods are wrappers that dispatch again). Estimated ~1-2 ns per operation, constant across
   structures, but it shrinks relative gaps in microbenchmarks of cheap operations.
 
+## Idea 4: price -> level hash map in front of the structure
+
+- A `map[int64]*list.List` from price to level queue, kept in the shared book code next to the
+  structure. Finding an existing level is a map `Get` in O(1) and never descends the
+  structure; the structure is touched only to create or remove a level and to find the best
+  price.
+- Today the book finds existing levels with the structure's `Get` (a descent for the trees and
+  the skip list, O(1) for the array).
+- Expected gain: adds to existing levels stop touching the structure, so the
+  structure-touching share drops further (only level creation, removal and best-price moves).
+- Expected costs: a map insert/delete on every level creation/removal, extra memory, rehash
+  spikes when the map grows (tails), more GC work (map values are pointers).
+- Fairness: every structure with the map or none in one comparison; run each structure both
+  ways ("structure only" vs "map + structure"). The array already has O(1) `Get`, so the map
+  should help it least, or cost it.
+
+## Idea 5: cached best price level in the book
+
+- `bookSide` keeps its best level (price + `*list.List`, or empty) next to the structure and
+  updates it only when it changes: on `Put` of a better price (or into an empty side), and when
+  the best level itself is removed (`Delete` of the best price, or the best level emptied by
+  matching), which is then the only time the structure's `Min`/`Max` is called.
+- `best()` reads the cached value and never calls the structure.
+- Why it matters: every `AddOrder` reads the opposite side's best price at least once, and every
+  replayed execution reads it per level it trades at. That is 49-77% of events in calls on the
+  real flow (see "Findings" below), nearly as many as `Get`.
+- Also a fairness point: today rbtree and avltree (cached min/max node), the skip list
+  (head/tail) and the array (`first`/`last`) answer `Min`/`Max` in O(1), while both B-trees
+  descend to the leftmost/rightmost leaf on every call. A cache in the shared book code makes
+  this the same for all structures; caching inside each structure instead would leave
+  google/btree (library) without it.
+- Expected costs: one comparison with the cached price on every `Put` and `Delete`, and a
+  `Min`/`Max` call each time the best level is removed.
+- Fairness: every structure with the cache or none in one comparison; run each both ways.
+  Together with idea 4, the structure is touched only to create or remove a level and to find
+  the next best price after the best level goes.
+
+## Findings: structure calls on real flow (`cmd/analyze`, 5 Dec 2026)
+
+Calls the book makes to its price-level structure, both sides, as a share of the measured
+events (AMZN after its 10% point, the others the whole day). The book as it is today: no
+price -> level map, no cached best. `Len` is not counted.
+
+| Symbol | Events | Get | Put | Delete | Best (Min/Max) | All calls |
+|---|---|---|---|---|---|---|
+| AMZN | 6,491,784 | 75.3% | 20.3% | 20.4% | 76.6% | 192.5% |
+| BMNR | 757,693 | 51.8% | 2.5% | 2.5% | 54.1% | 110.9% |
+| B | 1,077,287 | 70.2% | 32.5% | 32.5% | 71.7% | 206.9% |
+| IREZ | 559,543 | 54.2% | 5.5% | 5.5% | 54.3% | 119.5% |
+| NVDQ | 692,690 | 48.3% | 1.7% | 1.7% | 48.8% | 100.5% |
+
+- `Get` is about the share of adds and replaces: each looks up its own level. `Best` is about the
+  same plus the replayed executions: each `AddOrder` reads the opposite side's best price first,
+  even when it doesn't cross.
+- Level churn (`Put`, `Delete`) is much smaller: 1.7-5.5% of events for BMNR, IREZ and NVDQ,
+  20% for AMZN, 32.5% for B. Put = Delete for the full-day symbols (the book starts and ends
+  empty).
+- So in today's book nearly every add touches the structure twice. With ideas 4 and 5 together,
+  only level churn plus the next-best lookups would remain: Put + Delete is 3.4% (NVDQ) to 65%
+  (B) of events in calls, plus one `Min`/`Max` for each removed level that was the best (not
+  counted yet; at most the Delete share again).
+- Per quarter of the events (see `make analyze-replay`), the last quarter has the fewest calls
+  for every symbol, mostly less level churn.
+
 ## Variants to measure
 
 Choices made for the first version of each structure in `ds/`, with the alternative to
