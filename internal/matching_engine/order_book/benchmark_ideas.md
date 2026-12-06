@@ -123,8 +123,8 @@ price -> level map, no cached best. `Len` is not counted.
   only level churn plus the next-best lookups would remain: Put + Delete is 3.4% (NVDQ) to 65%
   (B) of events in calls, plus one `Min`/`Max` for each removed level that was the best (not
   counted yet; at most the Delete share again).
-- Per quarter of the events (see `make analyze-replay`), the last quarter has the fewest calls
-  for every symbol, mostly less level churn.
+- An earlier per-quarter version of `cmd/analyze` showed the last quarter of the events with the
+  fewest calls for every symbol, mostly less level churn (the tool now reports totals only).
 
 ## Variants to measure
 

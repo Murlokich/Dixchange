@@ -2,8 +2,8 @@
 // book makes to its price-level structure: Get, Put (a new level), Delete (a removed level) and best-price reads (Min
 // or Max). The counts depend only on the book's logic, not on the structure, so the book is built on one structure,
 // google/btree. Nothing is checked: the events are applied with replay.Apply and the trades are ignored (validation is
-// cmd/validate). Only the measured events count (see replay.MeasuredFromSeq); they are split into 4 segments of about
-// the same number of events, and each segment reports its calls, each with its share of the segment's events.
+// cmd/validate). Only the measured events count (see replay.MeasuredFromSeq). It prints one row per symbol: the
+// measured events and the calls of each kind, each with its share of the measured events.
 // Run it from the repository root: make analyze-replay.
 package main
 
@@ -21,13 +21,8 @@ import (
 	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
 )
 
-const (
-	// analyzedStructure is the structure the book is built on; any would give the same counts.
-	analyzedStructure = "google/btree"
-
-	// segmentCount is the number of segments the measured events are split into.
-	segmentCount = 4
-)
+// analyzedStructure is the structure the book is built on; any would give the same counts.
+const analyzedStructure = "google/btree"
 
 func main() {
 	log.SetFlags(0)
@@ -40,17 +35,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var b strings.Builder
-	for i, symbol := range symbols {
+	analyses := make([]analysis, 0, len(symbols))
+	for _, symbol := range symbols {
 		a, err := analyzeSymbol(symbol, structure)
 		if err != nil {
 			log.Fatalf("%s: %v", symbol.Name, err)
 		}
-		if i > 0 {
-			b.WriteString("\n\n")
-		}
-		writeAnalysis(&b, a)
+		analyses = append(analyses, a)
 	}
+	var b strings.Builder
+	writeAnalyses(&b, analyses)
 	if _, err := io.WriteString(os.Stdout, b.String()); err != nil {
 		log.Fatal(err)
 	}
@@ -78,30 +72,16 @@ func (c levelCounts) total() int {
 	return c.get + c.put + c.delete + c.best
 }
 
-func (c levelCounts) add(other levelCounts) levelCounts {
-	return levelCounts{
-		get:    c.get + other.get,
-		put:    c.put + other.put,
-		delete: c.delete + other.delete,
-		best:   c.best + other.best,
-	}
-}
-
-// segment holds a segment's number of events and the structure calls they made.
-type segment struct {
-	events int
-	counts levelCounts
-}
-
-// analysis is one symbol's result: the seq after which events are measured, and the measured segments.
+// analysis is one symbol's result: the seq after which events are measured, the measured events and their calls.
 type analysis struct {
 	symbol       string
 	measuredFrom uint64
 	unmeasured   int // events up to measuredFrom: applied, not counted
-	segments     []segment
+	events       int // measured events
+	counts       levelCounts
 }
 
-// counter is where the countingLevels of both sides add their calls: the counts of the current segment, or a discarded
+// counter is where the countingLevels of both sides add their calls: the analysis's counts, or a discarded
 // levelCounts before the measured events start.
 type counter struct {
 	current *levelCounts
@@ -143,8 +123,7 @@ func (c countingLevels) Max() (int64, *orderbook.PriceLevel, bool) {
 }
 
 // analyzeSymbol replays the symbol's events into a new book on structure s with counting sides. The events up to
-// replay.MeasuredFromSeq are applied without being counted; the rest are split into segmentCount segments of
-// n/segmentCount events (the remainder spread over the first segments), each counted on its own.
+// replay.MeasuredFromSeq are applied without being counted; the rest are counted.
 func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
 	input, release, err := replay.Load(symbol)
 	if err != nil {
@@ -164,25 +143,15 @@ func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
 	for a.unmeasured < len(input.Events) && input.Events[a.unmeasured].Seq <= a.measuredFrom {
 		a.unmeasured++
 	}
-	a.segments = make([]segment, segmentCount)
-	measured := len(input.Events) - a.unmeasured
-	for i := range a.segments {
-		a.segments[i].events = measured / segmentCount
-		if i < measured%segmentCount {
-			a.segments[i].events++
-		}
-	}
+	a.events = len(input.Events) - a.unmeasured
 
 	var discarded levelCounts
 	c := &counter{current: &discarded}
 	book := orderbook.NewBook(entity.Pair{},
 		countingLevels{inner: asks, counter: c}, countingLevels{inner: bids, counter: c})
-	current, segmentEnd := -1, a.unmeasured
 	for i := range input.Events {
-		for current+1 < len(a.segments) && i == segmentEnd {
-			current++
-			c.current = &a.segments[current].counts
-			segmentEnd += a.segments[current].events
+		if i == a.unmeasured {
+			c.current = &a.counts
 		}
 		event := &input.Events[i]
 		if _, _, err := replay.Apply(book, event, symbol.Name); err != nil {
@@ -193,29 +162,19 @@ func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
 	return a, release()
 }
 
-// writeAnalysis writes the symbol's header (measured events and events per segment), one row per segment and a total
-// row.
-func writeAnalysis(b *strings.Builder, a analysis) {
-	const indent = "  "
-	var total segment
-	for _, seg := range a.segments {
-		total.events += seg.events
-		total.counts = total.counts.add(seg.counts)
+// writeAnalyses writes one row per symbol (measured events, then each kind of call with its share of them), followed
+// by a note for every symbol whose first events are not counted.
+func writeAnalyses(b *strings.Builder, analyses []analysis) {
+	const indent = ""
+	header := []string{"SYMBOL", "EVENTS", "GET", "PUT", "DELETE", "BEST", "CALLS"}
+	rows := make([][]string, 0, len(analyses))
+	for _, a := range analyses {
+		rows = append(rows, []string{
+			a.symbol, formatCount(a.events), withShare(a.counts.get, a.events), withShare(a.counts.put, a.events),
+			withShare(a.counts.delete, a.events), withShare(a.counts.best, a.events),
+			withShare(a.counts.total(), a.events),
+		})
 	}
-
-	fmt.Fprintf(b, "%s: %s events measured", a.symbol, formatCount(total.events))
-	if a.unmeasured > 0 {
-		fmt.Fprintf(b, " (after seq %s; the %s events before are applied, not counted)",
-			groupDigits(strconv.FormatUint(a.measuredFrom, 10)), formatCount(a.unmeasured))
-	}
-	fmt.Fprintf(b, ", %d segments of ~%s events\n", len(a.segments), formatCount(total.events/len(a.segments)))
-
-	header := []string{"SEGMENT", "GET", "PUT", "DELETE", "BEST", "CALLS"}
-	rows := make([][]string, 0, len(a.segments)+1)
-	for i, seg := range a.segments {
-		rows = append(rows, segmentRow(strconv.Itoa(i+1), seg))
-	}
-	rows = append(rows, segmentRow("TOTAL", total))
 
 	widths := make([]int, len(header))
 	for _, row := range append([][]string{header}, rows...) {
@@ -227,14 +186,12 @@ func writeAnalysis(b *strings.Builder, a analysis) {
 	for _, row := range rows {
 		writeRow(b, indent, row, widths)
 	}
-}
 
-// segmentRow returns a segment's row: each count followed by its share of the segment's events.
-func segmentRow(name string, seg segment) []string {
-	return []string{
-		name, withShare(seg.counts.get, seg.events), withShare(seg.counts.put, seg.events),
-		withShare(seg.counts.delete, seg.events), withShare(seg.counts.best, seg.events),
-		withShare(seg.counts.total(), seg.events),
+	for _, a := range analyses {
+		if a.unmeasured > 0 {
+			fmt.Fprintf(b, "\n%s: counted after seq %s; the %s events before are applied, not counted.\n",
+				a.symbol, groupDigits(strconv.FormatUint(a.measuredFrom, 10)), formatCount(a.unmeasured))
+		}
 	}
 }
 
