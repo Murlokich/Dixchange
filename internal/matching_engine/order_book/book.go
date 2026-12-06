@@ -9,18 +9,17 @@ import (
 )
 
 var (
-	ErrBestAskInvariantBroken = errors.New("No best ask found inside the loop")
-	ErrInvalidReduceQuantity  = errors.New("Reduce quantity must be positive")
-	ErrOrderOverReduce        = errors.New("Reduce for more than remaining quantity called for order")
-	ErrReplaceUnknownOrder    = errors.New("Replace called for an order that is not in the book")
+	ErrInvalidReduceQuantity = errors.New("Reduce quantity must be positive")
+	ErrOrderOverReduce       = errors.New("Reduce for more than remaining quantity called for order")
+	ErrReplaceUnknownOrder   = errors.New("Replace called for an order that is not in the book")
 )
 
 type Book struct {
 	// A book matches a single market pair, so the pair is held once here instead of
 	// being repeated on every order and trade.
 	pair   entity.Pair
-	asks   *bookSide
-	bids   *bookSide
+	asks   bookSide
+	bids   bookSide
 	orders map[uuid.UUID]*Order // resting orders by id; each order links to its price level (Order.level)
 }
 
@@ -30,21 +29,23 @@ func (b *Book) Pair() entity.Pair {
 }
 
 // Matches the orders and forms the trades; If Order cannot be fully filled immediately
-// appends it to the appropriate resting queue.
-func (b *Book) AddOrder(order *Order) ([]Trade, error) {
+// appends it to the appropriate resting queue. The order is taken by value: the book allocates its own copy only
+// if the order rests, so an order that fills on arrival costs no allocation.
+func (b *Book) AddOrder(order Order) ([]Trade, error) {
 	trades := make([]Trade, 0)
 	oppositeSide := b.oppositeSide(order.Side)
 
-	for oppositeSide.levels.Len() > 0 && !order.IsFilled() {
+	for !order.IsFilled() {
 		bestPrice, bestLevel, ok := oppositeSide.best()
+		// the opposite side has no price levels left
 		if !ok {
-			return nil, ErrBestAskInvariantBroken
+			break
 		}
 		if !order.IsSatisfactoryPrice(bestPrice) {
 			break
 		}
 		var err error
-		trades, err = b.createTradesForPriceLevel(bestPrice, bestLevel, order, trades, oppositeSide)
+		trades, err = b.createTradesForPriceLevel(bestPrice, bestLevel, &order, trades, oppositeSide)
 		if err != nil {
 			return nil, errors.Wrap(err, "create trades for price level")
 		}
@@ -99,7 +100,7 @@ func (b *Book) Reduce(id uuid.UUID, quantity int64) (bool, error) {
 // and, if not fully filled, rests at the back of its price level's queue. Returns the trades produced by the add.
 // Used for replaying feed data in tests; not part of the business logic.
 // TODO: think of atomicity (if the add fails, the cancelled order is already gone).
-func (b *Book) Replace(id uuid.UUID, order *Order) ([]Trade, error) {
+func (b *Book) Replace(id uuid.UUID, order Order) ([]Trade, error) {
 	ok, err := b.CancelOrder(id)
 	if err != nil {
 		return nil, errors.Wrap(err, "cancel replaced order")
@@ -132,26 +133,26 @@ func (b *Book) GetBestPriceLevelStats() BestPriceLevelStats {
 func NewBook(pair entity.Pair, asks, bids PriceLevels) *Book {
 	return &Book{
 		pair:   pair,
-		asks:   &bookSide{levels: asks, bestIsMax: false},
-		bids:   &bookSide{levels: bids, bestIsMax: true},
+		asks:   bookSide{levels: asks, bestIsMax: false},
+		bids:   bookSide{levels: bids, bestIsMax: true},
 		orders: make(map[uuid.UUID]*Order),
 	}
 }
 
 // returns pointer to the requested side.
-func (b *Book) sameSide(side string) *bookSide {
-	if side == entity.BuySide {
-		return b.bids
+func (b *Book) sameSide(side Side) *bookSide {
+	if side == Buy {
+		return &b.bids
 	}
-	return b.asks
+	return &b.asks
 }
 
 // returns pointer to the opposite of the requested side.
-func (b *Book) oppositeSide(side string) *bookSide {
-	if side == entity.BuySide {
-		return b.asks
+func (b *Book) oppositeSide(side Side) *bookSide {
+	if side == Buy {
+		return &b.asks
 	}
-	return b.bids
+	return &b.bids
 }
 
 // Takes resting order and new one and creates trade with
@@ -159,7 +160,7 @@ func (b *Book) oppositeSide(side string) *bookSide {
 func executeTrade(restingOrder *Order, newOrder *Order) (Trade, error) {
 	var askOrder, bidOrder *Order
 	// determine which order is ask and bid
-	if restingOrder.Side == entity.BuySide {
+	if restingOrder.Side == Buy {
 		askOrder, bidOrder = newOrder, restingOrder
 	} else {
 		askOrder, bidOrder = restingOrder, newOrder
@@ -189,21 +190,24 @@ func executeTrade(restingOrder *Order, newOrder *Order) (Trade, error) {
 	}, nil
 }
 
-func (b *Book) insertRestingOrder(order *Order) {
-	sameSide := b.sameSide(order.Side)
-	level, ok := sameSide.levels.Get(order.Price)
+// insertRestingOrder stores the order at the back of its price level's queue. This is the book's only allocation of an
+// order: the copy escapes to the heap here, and only for orders that rest.
+func (b *Book) insertRestingOrder(order Order) {
+	resting := &order
+	sameSide := b.sameSide(resting.Side)
+	level, ok := sameSide.levels.Get(resting.Price)
 	// price level doesn't exist on this side, create a new one
 	if !ok {
 		level = &PriceLevel{head: nil, tail: nil}
-		sameSide.levels.Put(order.Price, level)
+		sameSide.levels.Put(resting.Price, level)
 	}
 	// add the order to the end of the level's queue
-	level.pushBack(order)
-	_, ok = b.orders[order.ID]
+	level.pushBack(resting)
+	_, ok = b.orders[resting.ID]
 	if ok {
-		panic(fmt.Sprintf("same order id: %s", order.ID))
+		panic(fmt.Sprintf("same order id: %s", resting.ID))
 	}
-	b.orders[order.ID] = order
+	b.orders[resting.ID] = resting
 }
 
 // Iterates over price level and creates trades; created for main matching function simplification;

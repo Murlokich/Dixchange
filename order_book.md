@@ -14,8 +14,8 @@ Everything below exists to make these two guarantees — price priority and time
 
 ## 2. Interface
 ```go
-NewBook(cfg *config.OrderBook, pair entity.Pair) *Book       // empty book for one market pair; cfg sets the B-tree degree
-AddOrder(order *Order) ([]Trade, error)                      // match the order, rest the remainder, return the trades
+NewBook(pair entity.Pair, asks, bids PriceLevels) *Book      // empty book for one market pair on the given price-level structures
+AddOrder(order Order) ([]Trade, error)                       // match the order, rest the remainder, return the trades
 CancelOrder(id uuid.UUID) (bool, error)                      // remove a resting order; false if it isn't in the book
 ```
 
@@ -111,7 +111,7 @@ type finalBookState struct {
 ## 7.2 Core mechanism cases
 Each case below exercises a distinct branch or invariant in `book.go` / `order.go`, chosen to isolate one mechanism per case rather than bundle several into a single "market story".
 
-1. **Order walks multiple price levels** — one incoming order consumes several resting price levels in a single `AddOrder` call; trades must be emitted in strict price-priority order, and any leftover quantity rests at its own price. Exercises the `for oppositeSide.Len() > 0` loop directly — the most important case in the suite. `TestBook_AddOrder_BigOrderMatchesMultiplePriceLevels`.
+1. **Order walks multiple price levels** — one incoming order consumes several resting price levels in a single `AddOrder` call; trades must be emitted in strict price-priority order, and any leftover quantity rests at its own price. Exercises the matching loop over the opposite side's best levels directly — the most important case in the suite. `TestBook_AddOrder_BigOrderMatchesMultiplePriceLevels`.
 2. **Large resting order filled incrementally** — a big resting order is partially filled by several independent, later `AddOrder` calls. Verifies the order keeps its FIFO position (the head of its price level's queue) across separate calls, since a partial fill never removes the order from the queue. `TestBook_AddOrder_RestingBigOrderMatchesMultipleSmall`.
 3. **FIFO within one price level** — 3+ orders resting at the same price; a crossing order must match them in arrival order. `TestBook_AddOrder_FIFO`.
 4. **Non-crossing orders never trade** — a sequence of orders that never satisfy `IsSatisfactoryPrice` must produce zero trades at every step and simply accumulate as resting orders. `TestBook_AddOrder_NonMatchingOrders`.

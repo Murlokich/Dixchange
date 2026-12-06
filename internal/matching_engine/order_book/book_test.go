@@ -54,7 +54,7 @@ type finalBookState struct {
 }
 
 type orderInput struct {
-	side     string
+	side     Side
 	price    int64
 	quantity int64
 }
@@ -65,51 +65,51 @@ type orderInput struct {
 func TestBook_AddOrder_BigOrderMatchesMultiplePriceLevels(t *testing.T) {
 	orderInputs := []orderInput{
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    80,
 			quantity: 10,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    80,
 			quantity: 15,
 		}, {
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    80,
 			quantity: 1,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    80,
 			quantity: 7,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    79,
 			quantity: 10,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    79,
 			quantity: 10,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    78,
 			quantity: 10,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    78,
 			quantity: 5,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    78,
 			quantity: 2,
 		},
 		{
-			side:     entity.BuySide,
+			side:     Buy,
 			price:    81,
 			quantity: 100,
 		},
@@ -166,7 +166,7 @@ func TestBook_AddOrder_BigOrderMatchesMultiplePriceLevels(t *testing.T) {
 func TestBook_AddOrder_RestingBigOrderMatchesMultipleSmall(t *testing.T) {
 	orderInputs := []orderInput{
 		{
-			side:     entity.BuySide,
+			side:     Buy,
 			price:    90,
 			quantity: 400,
 		},
@@ -176,12 +176,12 @@ func TestBook_AddOrder_RestingBigOrderMatchesMultipleSmall(t *testing.T) {
 	for price := 91; price >= 85; price-- {
 		orderInputs = append(orderInputs,
 			orderInput{
-				side:     entity.SellSide,
+				side:     Sell,
 				price:    int64(price),
 				quantity: 10,
 			},
 			orderInput{
-				side:     entity.SellSide,
+				side:     Sell,
 				price:    int64(price),
 				quantity: 20,
 			},
@@ -253,14 +253,14 @@ func TestBook_AddOrder_FIFO(t *testing.T) {
 	orderInputs := make([]orderInput, ordersPerSideNumber*2)
 	for i := range ordersPerSideNumber {
 		orderInputs[i] = orderInput{
-			side:     entity.BuySide,
+			side:     Buy,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		}
 	}
 	for i := range ordersPerSideNumber {
 		orderInputs[ordersPerSideNumber+i] = orderInput{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		}
@@ -322,12 +322,12 @@ func TestBook_AddOrder_CancelOrder_PriceLevelSurvives(t *testing.T) {
 
 	orderInputs := []orderInput{
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		},
@@ -366,12 +366,12 @@ func TestBook_AddOrder_CancelOrder_PriceLevelRemoved(t *testing.T) {
 
 	orderInputs := []orderInput{
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		},
 		{
-			side:     entity.SellSide,
+			side:     Sell,
 			price:    fixedPrice,
 			quantity: fixedQuantity,
 		},
@@ -416,12 +416,12 @@ func TestBook_AddOrder_NonMatchingOrders(t *testing.T) {
 		for range 2 {
 			orderInputs = append(orderInputs,
 				orderInput{
-					side:     entity.BuySide,
+					side:     Buy,
 					price:    price,
 					quantity: fixedQuantity,
 				},
 				orderInput{
-					side:     entity.SellSide,
+					side:     Sell,
 					price:    mxBuyPrice,
 					quantity: fixedQuantity,
 				})
@@ -460,12 +460,11 @@ func TestBook_CancelOrder_DoubleCancellation(t *testing.T) {
 	require.NoError(t, err)
 	order := Order{
 		ID:                id,
-		OrderType:         LimitOrder,
-		Side:              entity.BuySide,
+		Side:              Buy,
 		Price:             80,
 		RemainingQuantity: 10,
 	}
-	trades, err := book.AddOrder(&order)
+	trades, err := book.AddOrder(order)
 	require.NoError(t, err)
 	require.Empty(t, trades)
 
@@ -485,8 +484,8 @@ func TestBook_Reduce_Partial(t *testing.T) {
 
 	book := newTestBook()
 	orders := prepOrders([]orderInput{
-		{side: entity.SellSide, price: fixedPrice, quantity: 10},
-		{side: entity.SellSide, price: fixedPrice, quantity: 10},
+		{side: Sell, price: fixedPrice, quantity: 10},
+		{side: Sell, price: fixedPrice, quantity: 10},
 	})
 	for _, order := range orders {
 		addRestingOrder(t, book, order)
@@ -496,26 +495,26 @@ func TestBook_Reduce_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	checkStepTopSideQuantity(t, *book, 7, entity.SellSide)
+	checkStepTopSideQuantity(t, *book, 7, Sell)
 	level, ok := book.asks.levels.Get(fixedPrice)
 	require.True(t, ok)
 	assert.Equal(t, 2, level.GetStats(fixedPrice).Count)
 	assert.ElementsMatch(t, []uuid.UUID{orders[0].ID, orders[1].ID}, slices.Collect(maps.Keys(book.orders)))
 
 	// An incoming buy for 7 consumes exactly the reduced first order.
-	buy := prepOrders([]orderInput{{side: entity.BuySide, price: fixedPrice, quantity: 7}})[0]
-	trades, err := book.AddOrder(buy)
+	buy := prepOrders([]orderInput{{side: Buy, price: fixedPrice, quantity: 7}})[0]
+	trades, err := book.AddOrder(*buy)
 	require.NoError(t, err)
 	require.Len(t, trades, 1)
 	assert.Equal(t, orders[0].ID, trades[0].Ask.OrderID)
 	assert.Equal(t, int64(7), trades[0].Quantity)
-	checkStepTopSideQuantity(t, *book, 10, entity.SellSide)
+	checkStepTopSideQuantity(t, *book, 10, Sell)
 }
 
 // Reducing by the whole remaining quantity cancels the order; its price level goes away with it.
 func TestBook_Reduce_WholeQuantityCancels(t *testing.T) {
 	book := newTestBook()
-	order := prepOrders([]orderInput{{side: entity.BuySide, price: 100, quantity: 10}})[0]
+	order := prepOrders([]orderInput{{side: Buy, price: 100, quantity: 10}})[0]
 	addRestingOrder(t, book, order)
 
 	ok, err := book.Reduce(order.ID, 10)
@@ -541,13 +540,13 @@ func TestBook_Reduce_InvalidQuantity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			book := newTestBook()
-			order := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: remaining}})[0]
+			order := prepOrders([]orderInput{{side: Sell, price: 100, quantity: remaining}})[0]
 			addRestingOrder(t, book, order)
 
 			ok, err := book.Reduce(order.ID, tt.quantity)
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.False(t, ok)
-			assert.Equal(t, int64(remaining), order.RemainingQuantity)
+			assert.Equal(t, int64(remaining), book.orders[order.ID].RemainingQuantity)
 			assert.Contains(t, book.orders, order.ID)
 			assert.Equal(t, 1, book.asks.levels.Len())
 		})
@@ -571,18 +570,18 @@ func TestBook_Replace_LosesQueuePosition(t *testing.T) {
 
 	book := newTestBook()
 	orders := prepOrders([]orderInput{
-		{side: entity.SellSide, price: fixedPrice, quantity: 10},
-		{side: entity.SellSide, price: fixedPrice, quantity: 20},
-		{side: entity.SellSide, price: fixedPrice, quantity: 5}, // replacement of the first order
+		{side: Sell, price: fixedPrice, quantity: 10},
+		{side: Sell, price: fixedPrice, quantity: 20},
+		{side: Sell, price: fixedPrice, quantity: 5}, // replacement of the first order
 	})
 	addRestingOrder(t, book, orders[0])
 	addRestingOrder(t, book, orders[1])
 
-	trades, err := book.Replace(orders[0].ID, orders[2])
+	trades, err := book.Replace(orders[0].ID, *orders[2])
 	require.NoError(t, err)
 	assert.Empty(t, trades)
 
-	checkStepTopSideQuantity(t, *book, 20, entity.SellSide)
+	checkStepTopSideQuantity(t, *book, 20, Sell)
 	level, ok := book.asks.levels.Get(fixedPrice)
 	require.True(t, ok)
 	assert.Equal(t, 2, level.GetStats(fixedPrice).Count)
@@ -593,12 +592,12 @@ func TestBook_Replace_LosesQueuePosition(t *testing.T) {
 func TestBook_Replace_ToNewPriceLevel(t *testing.T) {
 	book := newTestBook()
 	orders := prepOrders([]orderInput{
-		{side: entity.SellSide, price: 100, quantity: 10},
-		{side: entity.SellSide, price: 101, quantity: 10},
+		{side: Sell, price: 100, quantity: 10},
+		{side: Sell, price: 101, quantity: 10},
 	})
 	addRestingOrder(t, book, orders[0])
 
-	trades, err := book.Replace(orders[0].ID, orders[1])
+	trades, err := book.Replace(orders[0].ID, *orders[1])
 	require.NoError(t, err)
 	assert.Empty(t, trades)
 
@@ -615,14 +614,14 @@ func TestBook_Replace_ToNewPriceLevel(t *testing.T) {
 func TestBook_Replace_CrossingReplacementTrades(t *testing.T) {
 	book := newTestBook()
 	orders := prepOrders([]orderInput{
-		{side: entity.BuySide, price: 100, quantity: 10},
-		{side: entity.SellSide, price: 105, quantity: 4},
-		{side: entity.SellSide, price: 100, quantity: 4}, // replacement of the ask
+		{side: Buy, price: 100, quantity: 10},
+		{side: Sell, price: 105, quantity: 4},
+		{side: Sell, price: 100, quantity: 4}, // replacement of the ask
 	})
 	addRestingOrder(t, book, orders[0])
 	addRestingOrder(t, book, orders[1])
 
-	trades, err := book.Replace(orders[1].ID, orders[2])
+	trades, err := book.Replace(orders[1].ID, *orders[2])
 	require.NoError(t, err)
 	require.Len(t, trades, 1)
 	assert.Equal(t, orders[0].ID, trades[0].Bid.OrderID)
@@ -630,7 +629,7 @@ func TestBook_Replace_CrossingReplacementTrades(t *testing.T) {
 	assert.Equal(t, int64(100), trades[0].Price)
 	assert.Equal(t, int64(4), trades[0].Quantity)
 
-	checkStepTopSideQuantity(t, *book, 6, entity.BuySide)
+	checkStepTopSideQuantity(t, *book, 6, Buy)
 	assert.Equal(t, 0, book.asks.levels.Len())
 	assert.ElementsMatch(t, []uuid.UUID{orders[0].ID}, slices.Collect(maps.Keys(book.orders)))
 }
@@ -640,9 +639,9 @@ func TestBook_Replace_UnknownOrder(t *testing.T) {
 	book := newTestBook()
 	id, err := uuid.NewV7()
 	require.NoError(t, err)
-	replacement := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: 10}})[0]
+	replacement := prepOrders([]orderInput{{side: Sell, price: 100, quantity: 10}})[0]
 
-	trades, err := book.Replace(id, replacement)
+	trades, err := book.Replace(id, *replacement)
 	require.ErrorIs(t, err, ErrReplaceUnknownOrder)
 	assert.Nil(t, trades)
 	assert.Empty(t, book.orders)
@@ -660,7 +659,7 @@ func TestBook_GetBestPriceLevelStats_EmptyBook(t *testing.T) {
 // Only bids in the book: the ask side is the zero value.
 func TestBook_GetBestPriceLevelStats_OneSideEmpty(t *testing.T) {
 	book := newTestBook()
-	addRestingOrder(t, book, prepOrders([]orderInput{{side: entity.BuySide, price: 100, quantity: 10}})[0])
+	addRestingOrder(t, book, prepOrders([]orderInput{{side: Buy, price: 100, quantity: 10}})[0])
 
 	stats := book.GetBestPriceLevelStats()
 	assert.Equal(t, PriceLevelStats{Price: 100, Size: 10, Count: 1}, stats.BestBid)
@@ -673,11 +672,11 @@ func TestBook_GetBestPriceLevelStats_OneSideEmpty(t *testing.T) {
 func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 	book := newTestBook()
 	orders := prepOrders([]orderInput{
-		{side: entity.BuySide, price: 100, quantity: 10},
-		{side: entity.BuySide, price: 100, quantity: 5},
-		{side: entity.BuySide, price: 99, quantity: 7},
-		{side: entity.SellSide, price: 105, quantity: 3},
-		{side: entity.SellSide, price: 106, quantity: 8},
+		{side: Buy, price: 100, quantity: 10},
+		{side: Buy, price: 100, quantity: 5},
+		{side: Buy, price: 99, quantity: 7},
+		{side: Sell, price: 105, quantity: 3},
+		{side: Sell, price: 106, quantity: 8},
 	})
 	for _, order := range orders {
 		addRestingOrder(t, book, order)
@@ -690,8 +689,8 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 	}, stats)
 
 	// A sell for 4 at 100 fills part of the first bid (10 -> 6), then the second bid is reduced by 2 (5 -> 3).
-	sell := prepOrders([]orderInput{{side: entity.SellSide, price: 100, quantity: 4}})[0]
-	trades, err := book.AddOrder(sell)
+	sell := prepOrders([]orderInput{{side: Sell, price: 100, quantity: 4}})[0]
+	trades, err := book.AddOrder(*sell)
 	require.NoError(t, err)
 	require.Len(t, trades, 1)
 	ok, err := book.Reduce(orders[1].ID, 2)
@@ -699,8 +698,8 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 	require.True(t, ok)
 
 	// A buy for 3 at 105 uses up the best ask level, so 106 becomes the best ask.
-	buy := prepOrders([]orderInput{{side: entity.BuySide, price: 105, quantity: 3}})[0]
-	trades, err = book.AddOrder(buy)
+	buy := prepOrders([]orderInput{{side: Buy, price: 105, quantity: 3}})[0]
+	trades, err = book.AddOrder(*buy)
 	require.NoError(t, err)
 	require.Len(t, trades, 1)
 
@@ -714,7 +713,7 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 // Adds an order that is expected to rest in the book without matching anything.
 func addRestingOrder(t *testing.T, book *Book, order *Order) {
 	t.Helper()
-	trades, err := book.AddOrder(order)
+	trades, err := book.AddOrder(*order)
 	require.NoError(t, err)
 	require.Empty(t, trades)
 }
@@ -731,14 +730,14 @@ func testSteps(t *testing.T, tc *testCase) {
 				require.True(t, ok)
 				return
 			}
-			trades, err := book.AddOrder(step.order)
+			trades, err := book.AddOrder(*step.order)
 			require.NoError(t, err)
 			assert.Equal(t, step.wantTrades, trades)
 			if step.topAskQuantity != nil {
-				checkStepTopSideQuantity(t, *book, *step.topAskQuantity, entity.SellSide)
+				checkStepTopSideQuantity(t, *book, *step.topAskQuantity, Sell)
 			}
 			if step.topBidQuantity != nil {
-				checkStepTopSideQuantity(t, *book, *step.topBidQuantity, entity.BuySide)
+				checkStepTopSideQuantity(t, *book, *step.topBidQuantity, Buy)
 			}
 		})
 	}
@@ -761,7 +760,7 @@ func testSteps(t *testing.T, tc *testCase) {
 }
 
 // Checks if top order from the appropriate resting side has correct remaining quantity
-func checkStepTopSideQuantity(t *testing.T, book Book, quantity int64, side string) {
+func checkStepTopSideQuantity(t *testing.T, book Book, quantity int64, side Side) {
 	restingOrders := book.sameSide(side)
 	_, level, ok := restingOrders.best()
 	require.True(t, ok)
@@ -775,7 +774,6 @@ func prepOrders(orderInput []orderInput) []*Order {
 		id, _ := uuid.NewV7()
 		orders[i] = &Order{
 			ID:                id,
-			OrderType:         LimitOrder,
 			Side:              orderInput[i].side,
 			Price:             orderInput[i].price,
 			RemainingQuantity: orderInput[i].quantity,

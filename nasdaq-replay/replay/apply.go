@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Murlokich/Dixchange/internal/domain/entity"
 	"github.com/Murlokich/Dixchange/internal/matching_engine/engine"
 	orderbook "github.com/Murlokich/Dixchange/internal/matching_engine/order_book"
 )
@@ -17,7 +16,7 @@ import (
 type OrderBook interface {
 	engine.OrderBook
 	Reduce(id uuid.UUID, quantity int64) (bool, error)
-	Replace(id uuid.UUID, order *orderbook.Order) ([]orderbook.Trade, error)
+	Replace(id uuid.UUID, order orderbook.Order) ([]orderbook.Trade, error)
 	GetBestPriceLevelStats() orderbook.BestPriceLevelStats
 }
 
@@ -132,10 +131,9 @@ func reduce(book OrderBook, event *Event) error {
 	return nil
 }
 
-func newOrder(ref uint64, side string, price int64, size uint32) *orderbook.Order {
-	return &orderbook.Order{
+func newOrder(ref uint64, side orderbook.Side, price int64, size uint32) orderbook.Order {
+	return orderbook.Order{
 		ID:                OrderUUID(ref),
-		OrderType:         orderbook.LimitOrder,
 		Side:              side,
 		Price:             price,
 		RemainingQuantity: int64(size),
@@ -149,16 +147,16 @@ func OrderUUID(ref uint64) uuid.UUID {
 	return id
 }
 
-func sideOf(side byte) string {
+func sideOf(side byte) orderbook.Side {
 	if side == 'B' {
-		return entity.BuySide
+		return orderbook.Buy
 	}
-	return entity.SellSide
+	return orderbook.Sell
 }
 
-func oppositeSideOf(side byte) string {
+func oppositeSideOf(side byte) orderbook.Side {
 	if side == 'B' {
-		return entity.SellSide
+		return orderbook.Sell
 	}
-	return entity.BuySide
+	return orderbook.Buy
 }

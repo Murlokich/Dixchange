@@ -19,7 +19,7 @@ const (
 )
 
 type OrderBook interface {
-	AddOrder(order *orderbook.Order) ([]orderbook.Trade, error)
+	AddOrder(order orderbook.Order) ([]orderbook.Trade, error)
 	CancelOrder(id uuid.UUID) (bool, error)
 	Pair() entity.Pair
 }
@@ -79,7 +79,7 @@ func NewMatchingEngine(
 // placeOrder matches the order against the book and publishes the trades it produced.
 // The event is published even without trades, so the order reaches the orders.
 func (m *MatchingEngine) placeOrder(ctx context.Context, commandID uuid.UUID, order orderbook.Order) error {
-	trades, err := m.book.AddOrder(&order)
+	trades, err := m.book.AddOrder(order)
 	if err != nil {
 		return errors.Wrap(err, "book add order")
 	}
@@ -141,7 +141,7 @@ func (m *MatchingEngine) loadOpenOrders(ctx context.Context) error {
 	}
 	for i := range orders {
 		order := orderbook.NewOrderFromEntity(orders[i])
-		trades, err := m.book.AddOrder(&order)
+		trades, err := m.book.AddOrder(order)
 		if err != nil {
 			return errors.Wrap(err, "book AddOrder")
 		}
