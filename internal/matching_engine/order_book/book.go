@@ -70,7 +70,7 @@ func (b *Book) CancelOrder(id uuid.UUID) (bool, error) {
 		return true, nil
 	}
 	// if it was last order - delete price level
-	if !b.sameSide(order.Side).levels.Delete(order.Price) {
+	if !b.sameSide(order.Side).delete(order.Price) {
 		return false, fmt.Errorf("delete price level: %d", order.Price)
 	}
 	return true, nil
@@ -129,7 +129,7 @@ func (b *Book) GetBestPriceLevelStats() BestPriceLevelStats {
 }
 
 // NewBook creates an empty book for pair on top of the given price-level structures, one per side. They must be
-// empty and two different instances; the book owns them from now on.
+// empty (each side's cached best level starts empty) and two different instances; the book owns them from now on.
 func NewBook(pair entity.Pair, asks, bids PriceLevels) *Book {
 	return &Book{
 		pair:   pair,
@@ -195,11 +195,11 @@ func executeTrade(restingOrder *Order, newOrder *Order) (Trade, error) {
 func (b *Book) insertRestingOrder(order Order) {
 	resting := &order
 	sameSide := b.sameSide(resting.Side)
-	level, ok := sameSide.levels.Get(resting.Price)
+	level, ok := sameSide.get(resting.Price)
 	// price level doesn't exist on this side, create a new one
 	if !ok {
 		level = &PriceLevel{head: nil, tail: nil}
-		sameSide.levels.Put(resting.Price, level)
+		sameSide.put(resting.Price, level)
 	}
 	// add the order to the end of the level's queue
 	level.pushBack(resting)
@@ -236,7 +236,7 @@ func (b *Book) createTradesForPriceLevel(
 	}
 	// if best price level was fully exhausted - delete it
 	if bestLevel.empty() {
-		oppositeSide.levels.Delete(bestPrice)
+		oppositeSide.delete(bestPrice)
 	}
 	return trades, nil
 }

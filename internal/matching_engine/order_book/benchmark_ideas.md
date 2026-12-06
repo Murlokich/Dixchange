@@ -10,8 +10,8 @@ implemented, benchmarked and compared, not decisions.
 - `ds/googlebtree`: adapts `google/btree.BTreeG` to `ds.OrderedMap`, the library baseline.
   `BTreeG` compares through a func value: an indirect, non-inlinable call on every
   comparison. Note this cost when comparing it with the structures written here.
-- `sides.go`: `PriceLevel`, `PriceLevels` and `bookSide` (`levels` + `bestIsMax`), i.e.
-  idea 3a below. `PriceLevel` is the level's FIFO queue as an intrusive doubly linked list
+- `sides.go`: `PriceLevel`, `PriceLevels` and `bookSide` (`levels` + `bestIsMax` + the cached
+  best level of idea 5), i.e. idea 3a below. `PriceLevel` is the level's FIFO queue as an intrusive doubly linked list
   (`head`, `tail`; each `Order` has `prev`, `next` and `level`), so a resting order is one
   allocation and the queue needs no type assertions. The price is the key, not a field. `NewBook(pair, asks, bids)` takes the two structures from the caller.
 
@@ -78,13 +78,17 @@ number of indirect calls per operation.
   ways ("structure only" vs "map + structure"). The array already has O(1) `Get`, so the map
   should help it least, or cost it.
 
-## Idea 5: cached best price level in the book
+## Idea 5: cached best price level in the book (implemented 6 Dec 2026, always on)
 
-- `bookSide` keeps its best level (price + `*PriceLevel`, or empty) next to the structure and
-  updates it only when it changes: on `Put` of a better price (or into an empty side), and when
-  the best level itself is removed (`Delete` of the best price, or the best level emptied by
-  matching), which is then the only time the structure's `Min`/`Max` is called.
+- `bookSide` keeps its best level (`bestPrice` + `bestLevel`, nil when the side is empty) next to
+  the structure. The book changes the structure only through `bookSide.put` / `delete`:
+  a `put` at a price at least as good as the cached best (or into an empty side) becomes the
+  best without asking the structure; a `delete` of the best price calls `Min`/`Max` for the next
+  one, the only time the structure's `Min`/`Max` is called.
 - `best()` reads the cached value and never calls the structure.
+- Decided: always on, not a measured variant (enough other variants to benchmark). The
+  validation replay checks the cache against every Nasdaq BBO row; `sides_test.go` checks it
+  against the structure's own `Min`/`Max`.
 - Why it matters: every `AddOrder` reads the opposite side's best price at least once, and every
   replayed execution reads it per level it trades at. That is 49-77% of events in calls on the
   real flow (see "Findings" below), nearly as many as `Get`.
@@ -93,17 +97,17 @@ number of indirect calls per operation.
   descend to the leftmost/rightmost leaf on every call. A cache in the shared book code makes
   this the same for all structures; caching inside each structure instead would leave
   google/btree (library) without it.
-- Expected costs: one comparison with the cached price on every `Put` and `Delete`, and a
-  `Min`/`Max` call each time the best level is removed.
-- Fairness: every structure with the cache or none in one comparison; run each both ways.
-  Together with idea 4, the structure is touched only to create or remove a level and to find
+- Costs: one comparison with the cached price on every `put` and `delete`, and a `Min`/`Max`
+  call each time the best level is removed.
+- Together with idea 4, the structure is touched only to create or remove a level and to find
   the next best price after the best level goes.
 
 ## Findings: structure calls on real flow (`cmd/analyze`, 5 Dec 2026)
 
 Calls the book makes to its price-level structure, both sides, as a share of the measured
-events (AMZN after its 10% point, the others the whole day). The book as it is today: no
-price -> level map, no cached best. `Len` is not counted.
+events (AMZN after its 10% point, the others the whole day). `Len` is not counted.
+
+Before the cached best (5 Dec 2026; no price -> level map, no cached best):
 
 | Symbol | Events | Get | Put | Delete | Best (Min/Max) | All calls |
 |---|---|---|---|---|---|---|
@@ -123,6 +127,22 @@ price -> level map, no cached best. `Len` is not counted.
   only level churn plus the next-best lookups would remain: Put + Delete is 3.4% (NVDQ) to 65%
   (B) of events in calls, plus one `Min`/`Max` for each removed level that was the best (not
   counted yet; at most the Delete share again).
+With the cached best (idea 5, 6 Dec 2026; still no price -> level map). Get, Put and Delete are
+unchanged; Best now counts only the `Min`/`Max` calls after the best level is deleted:
+
+| Symbol | Get | Put | Delete | Best (Min/Max) | All calls | Best ÷ Delete |
+|---|---|---|---|---|---|---|
+| AMZN | 75.3% | 20.3% | 20.4% | 1.9% | 117.8% | 9.2% |
+| BMNR | 51.8% | 2.5% | 2.5% | 2.1% | 58.9% | 84.3% |
+| B | 70.2% | 32.5% | 32.5% | 3.4% | 138.6% | 10.5% |
+| IREZ | 54.2% | 5.5% | 5.5% | 3.3% | 68.5% | 59.7% |
+| NVDQ | 48.3% | 1.7% | 1.7% | 1.3% | 53.0% | 76.5% |
+
+- Best ÷ Delete is the share of removed levels that were the best one. The wide, busy books
+  (AMZN, B) churn mostly levels behind the best (~10%); the small and sparse ones (BMNR, NVDQ,
+  IREZ) mostly the best level itself (60-84%).
+- What idea 4 would still leave (Put + Delete + Best): 4.7% (NVDQ), 7.1% (BMNR), 14.3% (IREZ),
+  42.6% (AMZN), 68.4% (B) of events in calls.
 - An earlier per-quarter version of `cmd/analyze` showed the last quarter of the events with the
   fewest calls for every symbol, mostly less level churn (the tool now reports totals only).
 

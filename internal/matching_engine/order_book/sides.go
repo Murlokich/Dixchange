@@ -75,15 +75,65 @@ type PriceLevels = ds.OrderedMap[int64, *PriceLevel]
 
 // bookSide is one side of the book: its price levels and which end of them is the best price (the lowest ask, the
 // highest bid). It lets the matching code be the same for both sides.
+//
+// The side caches its best level, so reading it never calls the structure. The book changes the structure only
+// through put and delete, which keep the cache in step: a put compares the new price with the cached best, and only
+// deleting the best level asks the structure (Min or Max) for the next one.
 type bookSide struct {
 	levels    PriceLevels
 	bestIsMax bool
+	bestPrice int64
+	bestLevel *PriceLevel // nil when the side is empty
 }
 
 // best returns the price and the level of the side's best price level; false if the side is empty.
 func (s *bookSide) best() (int64, *PriceLevel, bool) {
-	if s.bestIsMax {
-		return s.levels.Max()
+	return s.bestPrice, s.bestLevel, s.bestLevel != nil
+}
+
+// get returns the level at price; false if there is none.
+func (s *bookSide) get(price int64) (*PriceLevel, bool) {
+	return s.levels.Get(price)
+}
+
+// put stores level at price. If the price is at least as good as the cached best (or the side was empty), the level
+// becomes the best.
+func (s *bookSide) put(price int64, level *PriceLevel) {
+	s.levels.Put(price, level)
+	if s.bestLevel == nil || price == s.bestPrice || s.isBetter(price, s.bestPrice) {
+		s.bestPrice, s.bestLevel = price, level
 	}
-	return s.levels.Min()
+}
+
+// delete removes the level at price; false if there was none. Deleting the best level is the only case that asks the
+// structure for the new best.
+func (s *bookSide) delete(price int64) bool {
+	if !s.levels.Delete(price) {
+		return false
+	}
+	if price == s.bestPrice {
+		s.refreshBest()
+	}
+	return true
+}
+
+// refreshBest reads the best level from the structure: Max for bids, Min for asks.
+func (s *bookSide) refreshBest() {
+	var ok bool
+	if s.bestIsMax {
+		s.bestPrice, s.bestLevel, ok = s.levels.Max()
+	} else {
+		s.bestPrice, s.bestLevel, ok = s.levels.Min()
+	}
+	if !ok {
+		s.bestPrice, s.bestLevel = 0, nil
+	}
+}
+
+// isBetter reports whether price is better than other on this side: higher for bids, lower for asks.
+func (s *bookSide) isBetter(price, other int64) bool {
+	if s.bestIsMax {
+		return price > other
+	}
+	return price < other
 }

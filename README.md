@@ -74,7 +74,9 @@ settlement fails, the process exits with code 1 and docker compose restarts it
 One book per market pair (`internal/matching_engine/order_book`):
 
 - Each side is a B-tree of price levels ([google/btree](https://github.com/google/btree)),
-  so the best bid and ask, insertion and removal of a level are O(log P) for P price levels.
+  so insertion and removal of a level are O(log P) for P price levels. Each side caches its
+  best level: reading the best bid or ask is O(1), and the tree is searched for a new best
+  only when the best level is removed.
   The book takes any ordered map from `ds/` for each side (`NewBook`); the app builds both
   sides with google/btree, degree from the config.
 - Each price level holds a FIFO queue of resting orders, which gives price-time priority:
