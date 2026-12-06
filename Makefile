@@ -53,10 +53,10 @@ fuzz-replay: ## Run one saved fuzz input against all the ordered maps: make fuzz
 	@go test ./ds -run='FuzzOrderedMap/$(CASE)' -count=1 -v
 
 validate-replay: ## Replay the Nasdaq input files on every order book structure and check them against the BBO
-	@go run ./engine_benchmarking/cmd/validate
+	@go run ./nasdaq-replay/cmd/validate
 
 analyze-replay: ## Count the order book's calls to its price-level structure per symbol, in 4 event segments
-	@go run ./engine_benchmarking/cmd/analyze
+	@go run ./nasdaq-replay/cmd/analyze
 
 gen: ## Generate code: sqlc
 	@sqlc generate

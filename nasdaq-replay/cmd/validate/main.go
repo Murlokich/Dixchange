@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Murlokich/Dixchange/engine_benchmarking/replay"
 	orderbook "github.com/Murlokich/Dixchange/internal/matching_engine/order_book"
+	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
 )
 
 func main() {

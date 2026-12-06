@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Murlokich/Dixchange/engine_benchmarking/replay"
 	"github.com/Murlokich/Dixchange/internal/domain/entity"
 	orderbook "github.com/Murlokich/Dixchange/internal/matching_engine/order_book"
+	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
 )
 
 const (
