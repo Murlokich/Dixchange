@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	orderbook "github.com/Murlokich/Dixchange/internal/matching_engine/order_book"
 	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
@@ -48,7 +47,6 @@ type result struct {
 	events     int    // events in the file
 	quotes     int    // BBO rows in the file
 	progress   progress
-	duration   time.Duration
 	err        error
 }
 
@@ -85,9 +83,7 @@ func validateOn(s replay.Structure, prices replay.PriceRange, symbol string, inp
 		r.skipReason = err.Error()
 		return r
 	}
-	start := time.Now()
 	r.progress, r.err = run(book, input, symbol)
-	r.duration = time.Since(start)
 	return r
 }
 
@@ -175,7 +171,7 @@ func checkQuote(book replay.OrderBook, quote *replay.BBO) error {
 // failure and skip. The columns are aligned across all blocks.
 func printResults(w io.Writer, results []result) error {
 	const indent = "  "
-	header := []string{"STRUCTURE", "STATUS", "EVENTS APPLIED", "SKIPPED EVENTS", "BBO ROWS MATCHED", "TIME"}
+	header := []string{"STRUCTURE", "STATUS", "EVENTS APPLIED", "SKIPPED EVENTS", "BBO ROWS MATCHED"}
 	rows := make([][]string, len(results))
 	widths := make([]int, len(header))
 	for i, cell := range header {
@@ -227,7 +223,7 @@ func (r result) cells() []string {
 	}
 	return []string{
 		r.structure, status, share(r.progress.eventsDone, r.events), formatCount(r.progress.skipped),
-		share(r.progress.quotesMatched, r.quotes), r.duration.Round(time.Millisecond).String(),
+		share(r.progress.quotesMatched, r.quotes),
 	}
 }
 
