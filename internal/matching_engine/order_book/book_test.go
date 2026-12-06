@@ -1,7 +1,6 @@
 package orderbook
 
 import (
-	"container/list"
 	"fmt"
 	"maps"
 	"slices"
@@ -31,8 +30,8 @@ const testDegree = 8
 // newTestBook creates an empty book on google/btree, the structure the app uses.
 func newTestBook() *Book {
 	return NewBook(testPair,
-		googlebtree.New[int64, *list.List](testDegree),
-		googlebtree.New[int64, *list.List](testDegree))
+		googlebtree.New[int64, *PriceLevel](testDegree),
+		googlebtree.New[int64, *PriceLevel](testDegree))
 }
 
 type testCase struct {
@@ -500,7 +499,7 @@ func TestBook_Reduce_Partial(t *testing.T) {
 	checkStepTopSideQuantity(t, *book, 7, entity.SellSide)
 	level, ok := book.asks.levels.Get(fixedPrice)
 	require.True(t, ok)
-	assert.Equal(t, 2, level.Len())
+	assert.Equal(t, 2, level.GetStats(fixedPrice).Count)
 	assert.ElementsMatch(t, []uuid.UUID{orders[0].ID, orders[1].ID}, slices.Collect(maps.Keys(book.orders)))
 
 	// An incoming buy for 7 consumes exactly the reduced first order.
@@ -586,7 +585,7 @@ func TestBook_Replace_LosesQueuePosition(t *testing.T) {
 	checkStepTopSideQuantity(t, *book, 20, entity.SellSide)
 	level, ok := book.asks.levels.Get(fixedPrice)
 	require.True(t, ok)
-	assert.Equal(t, 2, level.Len())
+	assert.Equal(t, 2, level.GetStats(fixedPrice).Count)
 	assert.ElementsMatch(t, []uuid.UUID{orders[1].ID, orders[2].ID}, slices.Collect(maps.Keys(book.orders)))
 }
 
@@ -607,7 +606,7 @@ func TestBook_Replace_ToNewPriceLevel(t *testing.T) {
 	assert.False(t, ok)
 	level, ok := book.asks.levels.Get(101)
 	require.True(t, ok)
-	assert.Equal(t, 1, level.Len())
+	assert.Equal(t, 1, level.GetStats(101).Count)
 	assert.ElementsMatch(t, []uuid.UUID{orders[1].ID}, slices.Collect(maps.Keys(book.orders)))
 }
 
@@ -654,8 +653,7 @@ func TestBook_Replace_UnknownOrder(t *testing.T) {
 func TestBook_GetBestPriceLevelStats_EmptyBook(t *testing.T) {
 	book := newTestBook()
 
-	stats, err := book.GetBestPriceLevelStats()
-	require.NoError(t, err)
+	stats := book.GetBestPriceLevelStats()
 	assert.Equal(t, BestPriceLevelStats{}, stats)
 }
 
@@ -664,8 +662,7 @@ func TestBook_GetBestPriceLevelStats_OneSideEmpty(t *testing.T) {
 	book := newTestBook()
 	addRestingOrder(t, book, prepOrders([]orderInput{{side: entity.BuySide, price: 100, quantity: 10}})[0])
 
-	stats, err := book.GetBestPriceLevelStats()
-	require.NoError(t, err)
+	stats := book.GetBestPriceLevelStats()
 	assert.Equal(t, PriceLevelStats{Price: 100, Size: 10, Count: 1}, stats.BestBid)
 	assert.Equal(t, PriceLevelStats{}, stats.BestAsk)
 }
@@ -686,8 +683,7 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 		addRestingOrder(t, book, order)
 	}
 
-	stats, err := book.GetBestPriceLevelStats()
-	require.NoError(t, err)
+	stats := book.GetBestPriceLevelStats()
 	assert.Equal(t, BestPriceLevelStats{
 		BestBid: PriceLevelStats{Price: 100, Size: 15, Count: 2},
 		BestAsk: PriceLevelStats{Price: 105, Size: 3, Count: 1},
@@ -708,8 +704,7 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, trades, 1)
 
-	stats, err = book.GetBestPriceLevelStats()
-	require.NoError(t, err)
+	stats = book.GetBestPriceLevelStats()
 	assert.Equal(t, BestPriceLevelStats{
 		BestBid: PriceLevelStats{Price: 100, Size: 9, Count: 2},
 		BestAsk: PriceLevelStats{Price: 106, Size: 8, Count: 1},
@@ -755,26 +750,23 @@ func testSteps(t *testing.T, tc *testCase) {
 	for price, orderCount := range tc.finalBookState.asksShape {
 		level, ok := book.asks.levels.Get(price)
 		require.True(t, ok)
-		require.Equal(t, orderCount, level.Len())
+		require.Equal(t, orderCount, level.GetStats(price).Count)
 	}
 	// validate orders number per price level for asks
 	for price, orderCount := range tc.finalBookState.bidsShape {
 		level, ok := book.bids.levels.Get(price)
 		require.True(t, ok)
-		require.Equal(t, orderCount, level.Len())
+		require.Equal(t, orderCount, level.GetStats(price).Count)
 	}
 }
 
 // Checks if top order from the appropriate resting side has correct remaining quantity
 func checkStepTopSideQuantity(t *testing.T, book Book, quantity int64, side string) {
 	restingOrders := book.sameSide(side)
-	pl, ok := restingOrders.best()
+	_, level, ok := restingOrders.best()
 	require.True(t, ok)
-	el := pl.Orders.Front()
-	require.NotNil(t, el)
-	order, ok := el.Value.(*Order)
-	require.True(t, ok)
-	assert.Equal(t, quantity, order.RemainingQuantity)
+	require.NotNil(t, level.head)
+	assert.Equal(t, quantity, level.head.RemainingQuantity)
 }
 
 func prepOrders(orderInput []orderInput) []*Order {

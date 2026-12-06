@@ -22,6 +22,11 @@ type Order struct {
 	Side              string
 	Price             int64
 	RemainingQuantity int64
+
+	// Links of the intrusive queue of the price level the order rests in (see PriceLevel); nil while the order
+	// is not resting in the book.
+	prev, next *Order
+	level      *PriceLevel
 }
 
 func (o *Order) Fill(quantity int64) error {
@@ -51,5 +56,8 @@ func NewOrderFromEntity(order entity.Order) Order {
 		Side:              order.Side,
 		Price:             order.PricePerUnit,
 		RemainingQuantity: order.RemainingQuantity(),
+		prev:              nil,
+		next:              nil,
+		level:             nil,
 	}
 }

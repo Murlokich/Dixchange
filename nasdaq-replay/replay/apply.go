@@ -18,7 +18,7 @@ type OrderBook interface {
 	engine.OrderBook
 	Reduce(id uuid.UUID, quantity int64) (bool, error)
 	Replace(id uuid.UUID, order *orderbook.Order) ([]orderbook.Trade, error)
-	GetBestPriceLevelStats() (orderbook.BestPriceLevelStats, error)
+	GetBestPriceLevelStats() orderbook.BestPriceLevelStats
 }
 
 // Op is the book operation Apply made of a feed event.

@@ -1,7 +1,6 @@
 package replay
 
 import (
-	"container/list"
 	"fmt"
 
 	"github.com/Murlokich/Dixchange/ds/array"
@@ -54,27 +53,27 @@ func (s Structure) NewBook(prices PriceRange) (*orderbook.Book, error) {
 func Structures() []Structure {
 	return []Structure{
 		{Name: "google/btree", NewLevels: func(PriceRange, bool) (orderbook.PriceLevels, error) {
-			return googlebtree.New[int64, *list.List](bookDegree), nil
+			return googlebtree.New[int64, *orderbook.PriceLevel](bookDegree), nil
 		}},
 		{Name: "btree", NewLevels: func(PriceRange, bool) (orderbook.PriceLevels, error) {
-			return btree.New[int64, *list.List](bookDegree), nil
+			return btree.New[int64, *orderbook.PriceLevel](bookDegree), nil
 		}},
 		{Name: "rbtree", NewLevels: func(PriceRange, bool) (orderbook.PriceLevels, error) {
-			return rbtree.New[int64, *list.List](), nil
+			return rbtree.New[int64, *orderbook.PriceLevel](), nil
 		}},
 		{Name: "avltree", NewLevels: func(PriceRange, bool) (orderbook.PriceLevels, error) {
-			return avltree.New[int64, *list.List](), nil
+			return avltree.New[int64, *orderbook.PriceLevel](), nil
 		}},
 		// The best price sits at the head of the list: ascending for asks, descending for bids.
 		{Name: "skiplist", NewLevels: func(_ PriceRange, bestIsMax bool) (orderbook.PriceLevels, error) {
-			return skiplist.New[int64, *list.List](skipListMaxLevel, skipListSeed, !bestIsMax), nil
+			return skiplist.New[int64, *orderbook.PriceLevel](skipListMaxLevel, skipListSeed, !bestIsMax), nil
 		}},
 		{Name: "array", NewLevels: func(prices PriceRange, _ bool) (orderbook.PriceLevels, error) {
 			if prices.OffCent > 0 {
 				return nil, fmt.Errorf("%d prices from $1 up are not in whole cents, so they are off the Reg NMS grid",
 					prices.OffCent)
 			}
-			return array.New[*list.List](regNMSSegments(prices.Min, prices.Max)...), nil
+			return array.New[*orderbook.PriceLevel](regNMSSegments(prices.Min, prices.Max)...), nil
 		}},
 	}
 }

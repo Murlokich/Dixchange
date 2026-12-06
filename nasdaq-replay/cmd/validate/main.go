@@ -160,10 +160,7 @@ func checkExecution(trades []orderbook.Trade, event *replay.Event) error {
 
 // checkQuote compares the book's best bid and ask with a BBO row.
 func checkQuote(book replay.OrderBook, quote *replay.BBO) error {
-	got, err := book.GetBestPriceLevelStats()
-	if err != nil {
-		return err
-	}
+	got := book.GetBestPriceLevelStats()
 	want := orderbook.BestPriceLevelStats{
 		BestBid: orderbook.PriceLevelStats{Price: quote.BidPx, Size: int64(quote.BidSz), Count: int(quote.BidCt)},
 		BestAsk: orderbook.PriceLevelStats{Price: quote.AskPx, Size: int64(quote.AskSz), Count: int(quote.AskCt)},

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"container/list"
 	"context"
 	"fmt"
 	"net/http"
@@ -159,8 +158,8 @@ func run(log pkg.Logger) error {
 		return fmt.Errorf("market cache pair %d doesn't exist", defaultMarketPairID)
 	}
 	orderBook := orderbook.NewBook(defaultPair,
-		googlebtree.New[int64, *list.List](cfg.OrderBookConfig.B),
-		googlebtree.New[int64, *list.List](cfg.OrderBookConfig.B))
+		googlebtree.New[int64, *orderbook.PriceLevel](cfg.OrderBookConfig.B),
+		googlebtree.New[int64, *orderbook.PriceLevel](cfg.OrderBookConfig.B))
 	commandBus := commandbus.NewCommandBus(&cfg.CommandBusConfig)
 	eventBus := eventbus.NewEventBus(&cfg.EventBusConfig)
 

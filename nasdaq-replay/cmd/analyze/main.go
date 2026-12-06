@@ -8,7 +8,6 @@
 package main
 
 import (
-	"container/list"
 	"errors"
 	"fmt"
 	"io"
@@ -118,14 +117,14 @@ func (c countingLevels) Len() int {
 	return c.inner.Len()
 }
 
-func (c countingLevels) Get(price int64) (*list.List, bool) {
+func (c countingLevels) Get(price int64) (*orderbook.PriceLevel, bool) {
 	c.counter.current.get++
 	return c.inner.Get(price)
 }
 
-func (c countingLevels) Put(price int64, orders *list.List) {
+func (c countingLevels) Put(price int64, level *orderbook.PriceLevel) {
 	c.counter.current.put++
-	c.inner.Put(price, orders)
+	c.inner.Put(price, level)
 }
 
 func (c countingLevels) Delete(price int64) bool {
@@ -133,12 +132,12 @@ func (c countingLevels) Delete(price int64) bool {
 	return c.inner.Delete(price)
 }
 
-func (c countingLevels) Min() (int64, *list.List, bool) {
+func (c countingLevels) Min() (int64, *orderbook.PriceLevel, bool) {
 	c.counter.current.best++
 	return c.inner.Min()
 }
 
-func (c countingLevels) Max() (int64, *list.List, bool) {
+func (c countingLevels) Max() (int64, *orderbook.PriceLevel, bool) {
 	c.counter.current.best++
 	return c.inner.Max()
 }

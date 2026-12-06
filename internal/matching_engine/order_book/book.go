@@ -1,7 +1,6 @@
 package orderbook
 
 import (
-	"container/list"
 	"fmt"
 
 	"github.com/Murlokich/Dixchange/internal/domain/entity"
@@ -10,17 +9,11 @@ import (
 )
 
 var (
-	ErrInvalidTypeInList      = errors.New("List doesn't store Order type object")
 	ErrBestAskInvariantBroken = errors.New("No best ask found inside the loop")
 	ErrInvalidReduceQuantity  = errors.New("Reduce quantity must be positive")
 	ErrOrderOverReduce        = errors.New("Reduce for more than remaining quantity called for order")
 	ErrReplaceUnknownOrder    = errors.New("Replace called for an order that is not in the book")
 )
-
-type deletableNode struct {
-	node *list.Element
-	list *list.List
-}
 
 type Book struct {
 	// A book matches a single market pair, so the pair is held once here instead of
@@ -28,7 +21,7 @@ type Book struct {
 	pair   entity.Pair
 	asks   *bookSide
 	bids   *bookSide
-	orders map[uuid.UUID]deletableNode // reverse lookup map to list nodes stored in price levels of asks/bids
+	orders map[uuid.UUID]*Order // resting orders by id; each order links to its price level (Order.level)
 }
 
 // Pair returns the market pair this book matches.
@@ -43,15 +36,15 @@ func (b *Book) AddOrder(order *Order) ([]Trade, error) {
 	oppositeSide := b.oppositeSide(order.Side)
 
 	for oppositeSide.levels.Len() > 0 && !order.IsFilled() {
-		bestPriceLevel, ok := oppositeSide.best()
+		bestPrice, bestLevel, ok := oppositeSide.best()
 		if !ok {
 			return nil, ErrBestAskInvariantBroken
 		}
-		if !order.IsSatisfactoryPrice(bestPriceLevel.Price) {
+		if !order.IsSatisfactoryPrice(bestPrice) {
 			break
 		}
 		var err error
-		trades, err = b.createTradesForPriceLevel(bestPriceLevel, order, trades, oppositeSide)
+		trades, err = b.createTradesForPriceLevel(bestPrice, bestLevel, order, trades, oppositeSide)
 		if err != nil {
 			return nil, errors.Wrap(err, "create trades for price level")
 		}
@@ -65,17 +58,14 @@ func (b *Book) AddOrder(order *Order) ([]Trade, error) {
 }
 
 func (b *Book) CancelOrder(id uuid.UUID) (bool, error) {
-	nodeInfo, ok := b.orders[id]
+	order, ok := b.orders[id]
 	if !ok {
 		return false, nil
 	}
-	order, ok := nodeInfo.node.Value.(*Order)
-	if !ok {
-		return false, ErrInvalidTypeInList
-	}
-	nodeInfo.list.Remove(nodeInfo.node)
+	level := order.level
+	level.remove(order)
 	delete(b.orders, id)
-	if nodeInfo.list.Len() > 0 {
+	if !level.empty() {
 		return true, nil
 	}
 	// if it was last order - delete price level
@@ -89,13 +79,9 @@ func (b *Book) CancelOrder(id uuid.UUID) (bool, error) {
 // (a partial cancel). Reducing by the whole remaining quantity cancels the order. Returns false if the
 // order is not in the book. Used for replaying feed data in tests; not part of the business logic.
 func (b *Book) Reduce(id uuid.UUID, quantity int64) (bool, error) {
-	nodeInfo, ok := b.orders[id]
+	order, ok := b.orders[id]
 	if !ok {
 		return false, nil
-	}
-	order, ok := nodeInfo.node.Value.(*Order)
-	if !ok {
-		return false, ErrInvalidTypeInList
 	}
 	switch {
 	case quantity <= 0:
@@ -130,21 +116,15 @@ func (b *Book) Replace(id uuid.UUID, order *Order) ([]Trade, error) {
 
 // GetBestPriceLevelStats returns the price, total size and order count of the best bid and the best ask;
 // an empty side is the zero value. Used for checking replays against the Nasdaq BBO table in tests.
-func (b *Book) GetBestPriceLevelStats() (BestPriceLevelStats, error) {
+func (b *Book) GetBestPriceLevelStats() BestPriceLevelStats {
 	var stats BestPriceLevelStats
-	if bestBid, ok := b.bids.best(); ok {
-		var err error
-		if stats.BestBid, err = bestBid.GetStats(); err != nil {
-			return BestPriceLevelStats{}, errors.Wrap(err, "best bid stats")
-		}
+	if price, level, ok := b.bids.best(); ok {
+		stats.BestBid = level.GetStats(price)
 	}
-	if bestAsk, ok := b.asks.best(); ok {
-		var err error
-		if stats.BestAsk, err = bestAsk.GetStats(); err != nil {
-			return BestPriceLevelStats{}, errors.Wrap(err, "best ask stats")
-		}
+	if price, level, ok := b.asks.best(); ok {
+		stats.BestAsk = level.GetStats(price)
 	}
-	return stats, nil
+	return stats
 }
 
 // NewBook creates an empty book for pair on top of the given price-level structures, one per side. They must be
@@ -154,7 +134,7 @@ func NewBook(pair entity.Pair, asks, bids PriceLevels) *Book {
 		pair:   pair,
 		asks:   &bookSide{levels: asks, bestIsMax: false},
 		bids:   &bookSide{levels: bids, bestIsMax: true},
-		orders: make(map[uuid.UUID]deletableNode),
+		orders: make(map[uuid.UUID]*Order),
 	}
 }
 
@@ -211,40 +191,34 @@ func executeTrade(restingOrder *Order, newOrder *Order) (Trade, error) {
 
 func (b *Book) insertRestingOrder(order *Order) {
 	sameSide := b.sameSide(order.Side)
-	orderList, ok := sameSide.levels.Get(order.Price)
+	level, ok := sameSide.levels.Get(order.Price)
 	// price level doesn't exist on this side, create a new one
 	if !ok {
-		orderList = list.New()
-		sameSide.levels.Put(order.Price, orderList)
+		level = &PriceLevel{head: nil, tail: nil}
+		sameSide.levels.Put(order.Price, level)
 	}
 	// add the order to the end of the level's queue
-	nodeWithNewOrder := orderList.PushBack(order)
+	level.pushBack(order)
 	_, ok = b.orders[order.ID]
 	if ok {
 		panic(fmt.Sprintf("same order id: %s", order.ID))
 	}
-	b.orders[order.ID] = deletableNode{
-		node: nodeWithNewOrder,
-		list: orderList,
-	}
+	b.orders[order.ID] = order
 }
 
 // Iterates over price level and creates trades; created for main matching function simplification;
 // Must be used only on already matched price level (this function doesn't intend to check matching condition).
 func (b *Book) createTradesForPriceLevel(
-	bestPriceLevel PriceLevel,
+	bestPrice int64,
+	bestLevel *PriceLevel,
 	order *Order,
 	trades []Trade,
 	oppositeSide *bookSide,
 ) ([]Trade, error) {
 	// iterate within price level
-	for bestPriceLevel.Orders.Len() > 0 && !order.IsFilled() {
-		// extract first order in the queue
-		topNode := bestPriceLevel.Orders.Front()
-		topOrder, ok := topNode.Value.(*Order)
-		if !ok {
-			return nil, ErrInvalidTypeInList
-		}
+	for !bestLevel.empty() && !order.IsFilled() {
+		// first order in the queue
+		topOrder := bestLevel.head
 		trade, err := executeTrade(topOrder, order)
 		if err != nil {
 			return nil, errors.Wrap(err, "executeTrade")
@@ -252,13 +226,13 @@ func (b *Book) createTradesForPriceLevel(
 		trades = append(trades, trade)
 		// if resting order was filled - remove from the order book
 		if topOrder.IsFilled() {
-			bestPriceLevel.Orders.Remove(topNode)
+			bestLevel.remove(topOrder)
 			delete(b.orders, topOrder.ID)
 		}
 	}
 	// if best price level was fully exhausted - delete it
-	if bestPriceLevel.Orders.Len() == 0 {
-		oppositeSide.levels.Delete(bestPriceLevel.Price)
+	if bestLevel.empty() {
+		oppositeSide.levels.Delete(bestPrice)
 	}
 	return trades, nil
 }

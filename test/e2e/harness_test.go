@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"container/list"
 	"context"
 	"os"
 	"sync/atomic"
@@ -158,8 +157,8 @@ func (h *harness) build(t *testing.T) {
 	commandBus := commandbus.NewCommandBus(&h.cfg.CommandBusConfig)
 	eventBus := &trackedEventBus{EventBus: eventbus.NewEventBus(&h.cfg.EventBusConfig)}
 	book := orderbook.NewBook(pair,
-		googlebtree.New[int64, *list.List](h.cfg.OrderBookConfig.B),
-		googlebtree.New[int64, *list.List](h.cfg.OrderBookConfig.B))
+		googlebtree.New[int64, *orderbook.PriceLevel](h.cfg.OrderBookConfig.B),
+		googlebtree.New[int64, *orderbook.PriceLevel](h.cfg.OrderBookConfig.B))
 
 	h.pair = pair
 	h.register = register.NewUseCase(userRepo, hasher, walletRepo, marketCache, txManager)

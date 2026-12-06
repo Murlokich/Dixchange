@@ -6,16 +6,18 @@ implemented, benchmarked and compared, not decisions.
 ## Current state
 
 - `ds/`: every structure implements `ds.OrderedMap[K, V]` (idea 1, generic K/V); the book uses
-  them as `orderbook.PriceLevels` = `ds.OrderedMap[int64, *list.List]`.
+  them as `orderbook.PriceLevels` = `ds.OrderedMap[int64, *PriceLevel]`.
 - `ds/googlebtree`: adapts `google/btree.BTreeG` to `ds.OrderedMap`, the library baseline.
   `BTreeG` compares through a func value: an indirect, non-inlinable call on every
   comparison. Note this cost when comparing it with the structures written here.
 - `sides.go`: `PriceLevel`, `PriceLevels` and `bookSide` (`levels` + `bestIsMax`), i.e.
-  idea 3a below. `NewBook(pair, asks, bids)` takes the two structures from the caller.
+  idea 3a below. `PriceLevel` is the level's FIFO queue as an intrusive doubly linked list
+  (`head`, `tail`; each `Order` has `prev`, `next` and `level`), so a resting order is one
+  allocation and the queue needs no type assertions. The price is the key, not a field. `NewBook(pair, asks, bids)` takes the two structures from the caller.
 
 ## Common to all ideas
 
-- Key the structures by price (`int64`) with the order queue (`*list.List`) as the value,
+- Key the structures by price (`int64`) with the order queue (`*PriceLevel`) as the value,
   instead of storing `PriceLevel` with a `less` func. Comparisons become native `<` on
   `int64`.
 - Every structure provides the same operations: `Len`, `Get`, `Put`, `Delete`, `Min`, `Max`.
@@ -23,16 +25,16 @@ implemented, benchmarked and compared, not decisions.
 ## Idea 1: K, V as generics
 
 - Each structure is a generic ordered map `Map[K cmp.Ordered, V any]`, independent of the
-  order book, instantiated as `Map[int64, *list.List]`.
+  order book, instantiated as `Map[int64, *PriceLevel]`.
 - Why it should be cheap: Go compiles generics per GC shape. `int64` is a value shape, so it
-  gets its own compiled copy and `<` stays native. `*list.List` falls into the shared pointer
+  gets its own compiled copy and `<` stays native. `*PriceLevel` falls into the shared pointer
   shape, but the structure only stores and returns it, never calls methods on it.
 - Possible costs: the hidden dictionary argument, and the compiler being more conservative
   about inlining generic code.
 
 ## Idea 2: direct implementation
 
-- The same structures with no type parameters, written for `int64` keys and `*list.List`
+- The same structures with no type parameters, written for `int64` keys and `*PriceLevel`
   values only. The code is idea 1 with `K` and `V` substituted.
 - Note: not fully generic-free either, since `slices.BinarySearch` / `Insert` / `Delete`
   are generic.
@@ -62,7 +64,7 @@ number of indirect calls per operation.
 
 ## Idea 4: price -> level hash map in front of the structure
 
-- A `map[int64]*list.List` from price to level queue, kept in the shared book code next to the
+- A `map[int64]*PriceLevel` from price to level queue, kept in the shared book code next to the
   structure. Finding an existing level is a map `Get` in O(1) and never descends the
   structure; the structure is touched only to create or remove a level and to find the best
   price.
@@ -78,7 +80,7 @@ number of indirect calls per operation.
 
 ## Idea 5: cached best price level in the book
 
-- `bookSide` keeps its best level (price + `*list.List`, or empty) next to the structure and
+- `bookSide` keeps its best level (price + `*PriceLevel`, or empty) next to the structure and
   updates it only when it changes: on `Put` of a better price (or into an empty side), and when
   the best level itself is removed (`Delete` of the best price, or the best level emptied by
   matching), which is then the only time the structure's `Min`/`Max` is called.
