@@ -1,6 +1,6 @@
 // Package replay holds the code shared by every run over the Nasdaq input files (validation, counting, benchmarks):
 // the input records and how they are loaded, how each feed event is applied to the order book, and the price-level
-// structures the book is built on. Each run is its own program under engine_benchmarking/cmd, with its own loop.
+// structures the book is built on. Each run is its own program under nasdaq-replay/cmd, with its own loop.
 package replay
 
 import (
@@ -78,41 +78,48 @@ func Symbols() ([]Symbol, error) {
 	return symbols, nil
 }
 
-// Input is a symbol's events and BBO rows, viewed in place in the mapped input files.
-type Input struct {
-	Events []Event
-	Quotes []BBO
+// SymbolByName returns the symbol with the given name from Symbols; the error lists the available ones.
+func SymbolByName(name string) (Symbol, error) {
+	symbols, err := Symbols()
+	if err != nil {
+		return Symbol{}, err
+	}
+	names := make([]string, len(symbols))
+	for i, s := range symbols {
+		if s.Name == name {
+			return s, nil
+		}
+		names[i] = s.Name
+	}
+	return Symbol{}, fmt.Errorf("no symbol %q in %s (have: %s)", name, InputDir, strings.Join(names, ", "))
 }
 
-// Load maps both input files of the symbol into memory. The slices stay valid until release is called; release unmaps
-// the files, and touching the slices afterwards crashes the process, so nothing may keep them past release.
-func Load(s Symbol) (Input, func() error, error) {
-	if size := unsafe.Sizeof(Event{}); size != eventSize {
-		return Input{}, nil, fmt.Errorf("event is %d bytes, the messages files use %d", size, eventSize)
-	}
-	if size := unsafe.Sizeof(BBO{}); size != bboSize {
-		return Input{}, nil, fmt.Errorf("bbo is %d bytes, the bbo files use %d", size, bboSize)
-	}
+// LoadEvents maps the symbol's messages file into memory and views it as events. The slice stays valid until release
+// is called; release unmaps the file, and touching the slice afterwards crashes the process, so nothing may keep it
+// past release.
+func LoadEvents(s Symbol) ([]Event, func() error, error) {
+	return load[Event](s.MessagesPath, eventSize)
+}
 
-	messagesData, releaseMessages, err := mapFileToMemory(s.MessagesPath)
-	if err != nil {
-		return Input{}, nil, err
-	}
-	bboData, releaseBBO, err := mapFileToMemory(s.BBOPath)
-	if err != nil {
-		return Input{}, nil, errors.Join(err, releaseMessages())
-	}
-	release := func() error { return errors.Join(releaseBBO(), releaseMessages()) }
+// LoadBBO maps the symbol's BBO file into memory and views it as BBO rows, with the same release rule as LoadEvents.
+func LoadBBO(s Symbol) ([]BBO, func() error, error) {
+	return load[BBO](s.BBOPath, bboSize)
+}
 
-	events, err := records[Event](messagesData)
-	if err != nil {
-		return Input{}, nil, errors.Join(fmt.Errorf("%s: %w", s.MessagesPath, err), release())
+// load maps the file and views it as records of T, which must be size bytes like the file's records.
+func load[T any](path string, size uintptr) ([]T, func() error, error) {
+	if got := unsafe.Sizeof(*new(T)); got != size {
+		return nil, nil, fmt.Errorf("%T is %d bytes, %s uses %d", *new(T), got, path, size)
 	}
-	quotes, err := records[BBO](bboData)
+	data, release, err := mapFileToMemory(path)
 	if err != nil {
-		return Input{}, nil, errors.Join(fmt.Errorf("%s: %w", s.BBOPath, err), release())
+		return nil, nil, err
 	}
-	return Input{Events: events, Quotes: quotes}, release, nil
+	recs, err := records[T](data)
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("%s: %w", path, err), release())
+	}
+	return recs, release, nil
 }
 
 // mapFileToMemory maps the whole file read-only and private, with the pages faulted in up front (MAP_POPULATE).

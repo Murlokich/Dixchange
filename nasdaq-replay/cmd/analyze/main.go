@@ -27,7 +27,7 @@ const analyzedStructure = "google/btree"
 func main() {
 	log.SetFlags(0)
 
-	structure, err := findStructure(analyzedStructure)
+	structure, err := replay.StructureByName(analyzedStructure)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -48,15 +48,6 @@ func main() {
 	if _, err := io.WriteString(os.Stdout, b.String()); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func findStructure(name string) (replay.Structure, error) {
-	for _, s := range replay.Structures() {
-		if s.Name == name {
-			return s, nil
-		}
-	}
-	return replay.Structure{}, fmt.Errorf("no structure %q in replay.Structures", name)
 }
 
 // levelCounts counts the calls to a book's price-level structures, both sides together. Len is not counted: it reads
@@ -125,35 +116,25 @@ func (c countingLevels) Max() (int64, *orderbook.PriceLevel, bool) {
 // analyzeSymbol replays the symbol's events into a new book on structure s with counting sides. The events up to
 // replay.MeasuredFromSeq are applied without being counted; the rest are counted.
 func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
-	input, release, err := replay.Load(symbol)
+	events, release, err := replay.LoadEvents(symbol)
 	if err != nil {
 		return analysis{}, err
 	}
-	prices := replay.PriceRangeOf(input.Events)
-	asks, err := s.NewLevels(prices, false)
-	if err != nil {
-		return analysis{}, errors.Join(err, release())
-	}
-	bids, err := s.NewLevels(prices, true)
-	if err != nil {
-		return analysis{}, errors.Join(err, release())
-	}
-
 	a := analysis{symbol: symbol.Name, measuredFrom: replay.MeasuredFromSeq(symbol.Name)}
-	for a.unmeasured < len(input.Events) && input.Events[a.unmeasured].Seq <= a.measuredFrom {
+	for a.unmeasured < len(events) && events[a.unmeasured].Seq <= a.measuredFrom {
 		a.unmeasured++
 	}
-	a.events = len(input.Events) - a.unmeasured
+	a.events = len(events) - a.unmeasured
 
 	var discarded levelCounts
 	c := &counter{current: &discarded}
 	book := orderbook.NewBook(entity.Pair{},
-		countingLevels{inner: asks, counter: c}, countingLevels{inner: bids, counter: c})
-	for i := range input.Events {
+		countingLevels{inner: s.Initializer(false), counter: c}, countingLevels{inner: s.Initializer(true), counter: c})
+	for i := range events {
 		if i == a.unmeasured {
 			c.current = &a.counts
 		}
-		event := &input.Events[i]
+		event := &events[i]
 		if _, _, err := replay.Apply(book, event, symbol.Name); err != nil {
 			err = fmt.Errorf("event seq %d (%c, order %d): %w", event.Seq, event.Type, event.OrderID, err)
 			return analysis{}, errors.Join(err, release())

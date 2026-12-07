@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -41,13 +42,12 @@ func main() {
 // result is the outcome of replaying one symbol on one structure: how far the replay got and why it stopped, if it
 // did.
 type result struct {
-	symbol     string
-	structure  string
-	skipReason string // set if the structure could not be built for the symbol; the replay did not run
-	events     int    // events in the file
-	quotes     int    // BBO rows in the file
-	progress   progress
-	err        error
+	symbol    string
+	structure string
+	events    int // events in the file
+	quotes    int // BBO rows in the file
+	progress  progress
+	err       error
 }
 
 // progress counts what the replay got through before it finished or stopped at a mismatch.
@@ -60,38 +60,35 @@ type progress struct {
 // validateSymbol replays the symbol's events on every structure and checks each book against the feed: one result per
 // structure. If the input files cannot be read or released, a result with structure "-" carries that error.
 func validateSymbol(symbol replay.Symbol) []result {
-	input, release, err := replay.Load(symbol)
+	events, releaseEvents, err := replay.LoadEvents(symbol)
 	if err != nil {
 		return []result{{symbol: symbol.Name, structure: "-", err: err}}
 	}
-	prices := replay.PriceRangeOf(input.Events)
+	quotes, releaseQuotes, err := replay.LoadBBO(symbol)
+	if err != nil {
+		return []result{{symbol: symbol.Name, structure: "-", err: errors.Join(err, releaseEvents())}}
+	}
 	results := make([]result, 0, len(replay.Structures())+1)
 	for _, s := range replay.Structures() {
-		results = append(results, validateOn(s, prices, symbol.Name, input))
+		results = append(results, validateOn(s, symbol.Name, events, quotes))
 	}
-	if err := release(); err != nil {
+	if err := errors.Join(releaseQuotes(), releaseEvents()); err != nil {
 		results = append(results, result{symbol: symbol.Name, structure: "-", err: err})
 	}
 	return results
 }
 
-// validateOn replays the input into a new book built on structure s.
-func validateOn(s replay.Structure, prices replay.PriceRange, symbol string, input replay.Input) result {
-	r := result{symbol: symbol, structure: s.Name, events: len(input.Events), quotes: len(input.Quotes)}
-	book, err := s.NewBook(prices)
-	if err != nil {
-		r.skipReason = err.Error()
-		return r
-	}
-	r.progress, r.err = run(book, input, symbol)
+// validateOn replays the events into a new book built on structure s and checks it against the BBO rows.
+func validateOn(s replay.Structure, symbol string, events []replay.Event, quotes []replay.BBO) result {
+	r := result{symbol: symbol, structure: s.Name, events: len(events), quotes: len(quotes)}
+	r.progress, r.err = run(s.NewBook(), events, quotes, symbol)
 	return r
 }
 
 // run walks events and BBO rows in seq order: each event is applied to the book and its trades checked, and each BBO
 // row is compared with the book. On equal seq the event goes first, since the BBO row is the state after that event.
 // It stops at the first event that cannot be applied or checked, or the first BBO row that does not match.
-func run(book replay.OrderBook, input replay.Input, symbol string) (progress, error) {
-	events, quotes := input.Events, input.Quotes
+func run(book replay.OrderBook, events []replay.Event, quotes []replay.BBO, symbol string) (progress, error) {
 	var p progress
 	for p.eventsDone < len(events) || p.quotesMatched < len(quotes) {
 		eventFirst := p.quotesMatched == len(quotes) ||
@@ -168,7 +165,7 @@ func checkQuote(book replay.OrderBook, quote *replay.BBO) error {
 }
 
 // printResults writes one block per symbol: the symbol, a table with one row per structure, and the reason for every
-// failure and skip. The columns are aligned across all blocks.
+// failure. The columns are aligned across all blocks.
 func printResults(w io.Writer, results []result) error {
 	const indent = "  "
 	header := []string{"STRUCTURE", "STATUS", "EVENTS APPLIED", "SKIPPED EVENTS", "BBO ROWS MATCHED"}
@@ -199,11 +196,8 @@ func printResults(w io.Writer, results []result) error {
 			writeRow(&b, indent, rows[i], widths)
 		}
 		for _, r := range results[start:end] {
-			switch {
-			case r.err != nil:
+			if r.err != nil {
 				fmt.Fprintf(&b, "%s%s failed: %v\n", indent, r.structure, r.err)
-			case r.skipReason != "":
-				fmt.Fprintf(&b, "%s%s skipped: %s\n", indent, r.structure, r.skipReason)
 			}
 		}
 		start = end
@@ -215,11 +209,8 @@ func printResults(w io.Writer, results []result) error {
 // cells returns the result's table row, without the symbol.
 func (r result) cells() []string {
 	status := "OK"
-	switch {
-	case r.err != nil:
+	if r.err != nil {
 		status = "FAILED"
-	case r.skipReason != "":
-		status = "SKIPPED"
 	}
 	return []string{
 		r.structure, status, share(r.progress.eventsDone, r.events), formatCount(r.progress.skipped),

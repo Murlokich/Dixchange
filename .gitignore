@@ -8,6 +8,9 @@
 *.so
 *.dylib
 
+# Binaries built by make (bench-replay)
+bin/
+
 # Test binary, built with `go test -c`
 *.test
 
