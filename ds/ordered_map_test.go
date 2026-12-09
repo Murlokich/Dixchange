@@ -19,8 +19,9 @@ import (
 type orderedMap = ds.OrderedMap[int64, string]
 
 const (
-	skipListMaxLevel = 4
-	skipListSeed     = 1
+	skipListMaxLevel  = 4
+	skipListLevelOdds = 4
+	skipListSeed      = 1
 	// covers every key the tests put; 1001 slots, so the last word of the bitset is partial
 	arrayMinKey = 0
 	arrayMaxKey = 1000
@@ -37,10 +38,10 @@ var implementations = []struct {
 	create func() orderedMap
 }{
 	{name: "skiplist ascending", create: func() orderedMap {
-		return skiplist.New[int64, string](skipListMaxLevel, skipListSeed, true)
+		return skiplist.New[int64, string](skipListMaxLevel, skipListLevelOdds, skipListSeed, true)
 	}},
 	{name: "skiplist descending", create: func() orderedMap {
-		return skiplist.New[int64, string](skipListMaxLevel, skipListSeed, false)
+		return skiplist.New[int64, string](skipListMaxLevel, skipListLevelOdds, skipListSeed, false)
 	}},
 	{name: "rbtree", create: func() orderedMap {
 		return rbtree.New[int64, string]()

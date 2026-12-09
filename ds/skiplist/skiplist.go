@@ -19,22 +19,34 @@ type SkipList[K cmp.Ordered, V any] struct {
 	level  int         // number of levels in use
 	length int
 	asc    bool
-	rng    *rand.PCG
+	// each extra level of a tower is kept with probability 1/odds; for a power of two the draw
+	// is tested with mask (odds-1), like the compiler does for a constant, otherwise with %
+	odds uint64
+	mask uint64
+	pow2 bool
+	rng  *rand.PCG
 	// predecessors of the key on each level, filled by findPredecessors;
 	// kept in the SkipList so Put and Delete don't allocate it
 	update []*node[K, V]
 }
 
-// New creates an empty skip list. maxLevel caps the height of the towers: with p = 1/4 it
-// should be about log4 of the expected number of keys. The seed makes the heights, and so the
-// shape of the list, reproducible.
-func New[K cmp.Ordered, V any](maxLevel int, seed uint64, asc bool) *SkipList[K, V] {
+// New creates an empty skip list. levelOdds sets the probability p = 1/levelOdds with which a
+// tower grows by one more level (4: p = 1/4). maxLevel caps the height of the towers: it should
+// be about log base levelOdds of the expected number of keys. The seed makes the heights, and so
+// the shape of the list, reproducible.
+func New[K cmp.Ordered, V any](maxLevel, levelOdds int, seed uint64, asc bool) *SkipList[K, V] {
 	if maxLevel < 1 {
 		panic("skiplist: maxLevel must be at least 1")
+	}
+	if levelOdds < 2 {
+		panic("skiplist: levelOdds must be at least 2")
 	}
 	return &SkipList[K, V]{
 		head:   &node[K, V]{next: make([]*node[K, V], maxLevel)},
 		asc:    asc,
+		odds:   uint64(levelOdds),
+		mask:   uint64(levelOdds - 1),
+		pow2:   levelOdds&(levelOdds-1) == 0,
 		rng:    rand.NewPCG(seed, seed),
 		update: make([]*node[K, V], maxLevel),
 	}
@@ -145,17 +157,25 @@ func (s *SkipList[K, V]) before(a, b K) bool {
 	return a > b
 }
 
-// Each extra level of a tower is kept with probability 1/levelOdds.
-const levelOdds = 4
-
 // randomHeight draws a tower height: every node gets one level, and each further level is
-// added with probability 1/levelOdds, until the first miss or maxLevel.
+// added with probability 1/odds, until the first miss or maxLevel.
 func (s *SkipList[K, V]) randomHeight() int {
 	height := 1
-	for height < len(s.head.next) && s.rng.Uint64()%levelOdds == 0 {
+	for height < len(s.head.next) && s.levelUp() {
 		height++
 	}
 	return height
+}
+
+// levelUp reports, with probability 1/odds, whether a tower grows by one more level. pow2 is
+// fixed per list, so the branch is always predicted: power-of-two odds cost an AND, as with a
+// constant, and give the same towers as r%odds == 0.
+func (s *SkipList[K, V]) levelUp() bool {
+	r := s.rng.Uint64()
+	if s.pow2 {
+		return r&s.mask == 0
+	}
+	return r%s.odds == 0
 }
 
 func entry[K cmp.Ordered, V any](n *node[K, V]) (K, V, bool) {

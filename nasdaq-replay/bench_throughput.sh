@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Runs the throughput mode of bin/bench for every symbol x structure pair, ROUNDS times each, one process per run,
-# appending to OUT. Each round runs all pairs once, in a new random order, so that no pair runs back to back and slow
+# appending to OUT. STRUCTURE_SET picks the structures: regular (the benchmarked ones, default) or tuning (the
+# parameter grid, replay.TuningStructures; run it on the tuning symbol: make bench-tuning). Each round runs all pairs once, in a new random order, so that no pair runs back to back and slow
 # drift during the session (temperature, background load) spreads over all pairs evenly.
-# Run it from the repository root, after building bin/bench: make bench-throughput.
+# Run it from the repository root, after building bin/bench: make bench-throughput or make bench-tuning.
 set -euo pipefail
 
 ROUNDS=${ROUNDS:-5}
 WARMUP=${WARMUP:-1}
 OUT=${OUT:-nasdaq-replay/results/metrics.csv}
+STRUCTURE_SET=${STRUCTURE_SET:-regular}
 
-# The names bench accepts (replay.Structures, replay.Symbols); bench rejects any name it does not know.
-STRUCTURES=(btree rbtree avltree skiplist array)
-SYMBOLS=(AMZN BMNR B IREZ NVDQ)
+# The structure names come from bench itself (replay.Structures or replay.TuningStructures).
+mapfile -t STRUCTURES < <(./bin/bench list "$STRUCTURE_SET")
+# SYMBOLS overrides the symbols, space-separated. VYM is in the input too but not in the default: it is only for
+# tuning structure parameters (see nasdaq-data/eda.ipynb). bench rejects any name it does not know.
+read -r -a SYMBOLS <<<"${SYMBOLS:-AMZN BMNR B IREZ NVDQ}"
 
 pairs=()
 for symbol in "${SYMBOLS[@]}"; do

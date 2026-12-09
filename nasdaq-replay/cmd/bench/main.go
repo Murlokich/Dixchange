@@ -4,6 +4,9 @@
 //	bench <mode> <structure> <symbol> <warmup> <out.csv>
 //	bench throughput rbtree AMZN 1 results.csv
 //
+// bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
+// the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
+//
 // Every mode runs the same way: warmup replays first, each into a new book and through the mode itself, their results
 // thrown away; then a new book, a garbage collection that also returns the freed memory to the OS
 // (debug.FreeOSMemory), and one measured replay. The mode owns the measured replay: its
@@ -35,6 +38,12 @@ func main() {
 	log.SetFlags(0)
 	startedAt := time.Now().UTC()
 
+	if len(os.Args) == 3 && os.Args[1] == "list" {
+		if err := listStructures(os.Stdout, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cfg, err := parseArgs(os.Args[1:])
 	if err != nil {
 		log.Fatal(err)
@@ -64,6 +73,7 @@ type config struct {
 // usage returns the command line, printed with every argument error.
 func usage() string {
 	return "usage: bench <mode> <structure> <symbol> <warmup> <out.csv>\n" +
+		"       bench list regular|tuning\n" +
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
 		"  structure  price-level structure, e.g. rbtree\n" +
 		"  symbol     symbol, e.g. AMZN\n" +
@@ -94,6 +104,25 @@ func parseArgs(args []string) (config, error) {
 		return config{}, err
 	}
 	return cfg, nil
+}
+
+// listStructures writes the names of the structure set, one per line.
+func listStructures(w io.Writer, set string) error {
+	var structures []replay.Structure
+	switch set {
+	case "regular":
+		structures = replay.Structures()
+	case "tuning":
+		structures = replay.TuningStructures()
+	default:
+		return fmt.Errorf("no structure set %q (have: regular, tuning)\n%s", set, usage())
+	}
+	var b strings.Builder
+	for _, s := range structures {
+		b.WriteString(s.Name + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // modeNames returns the names of the modes, sorted.

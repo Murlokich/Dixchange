@@ -1,4 +1,4 @@
-.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput gen lint infra-up rebuild-up up down
+.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput bench-tuning clear-metrics clear-tuning gen lint infra-up rebuild-up up down
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -62,9 +62,19 @@ bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) $(OUT)
 
-bench-throughput: ## Throughput of every symbol x structure, 5 shuffled rounds, into nasdaq-replay/results/metrics.csv
+bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@./nasdaq-replay/bench_throughput.sh
+
+bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning.csv
+	@go build -o bin/bench ./nasdaq-replay/cmd/bench
+	@STRUCTURE_SET=tuning SYMBOLS=VYM OUT=nasdaq-replay/results/tuning.csv ./nasdaq-replay/bench_throughput.sh
+
+clear-metrics: ## Empty nasdaq-replay/results/metrics.csv (deletes its runs; the next bench writes the header again)
+	@: > nasdaq-replay/results/metrics.csv && echo "emptied nasdaq-replay/results/metrics.csv"
+
+clear-tuning: ## Empty nasdaq-replay/results/tuning.csv (deletes its runs; the next bench writes the header again)
+	@: > nasdaq-replay/results/tuning.csv && echo "emptied nasdaq-replay/results/tuning.csv"
 
 gen: ## Generate code: sqlc
 	@sqlc generate
