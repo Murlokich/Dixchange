@@ -84,3 +84,17 @@ up: ## Run the application
 
 down: ## Stop the application and infra
 	@docker compose down
+
+# Nasdaq ITCH day file (see nasdaq-data/README.md). itch2parquet runs from the nasdaq-data venv.
+ITCH2PARQUET ?= nasdaq-data/.venv/bin/itch2parquet
+NASDAQ_FILE ?= S061226-v50.txt.gz
+NASDAQ_RAW_DIR ?= nasdaq-data/data/raw
+NASDAQ_PARQUET_DIR ?= nasdaq-data/data/parquet
+NASDAQ_TABLES ?= bbo,trades,messages,halts,depth
+
+nasdaq-fetch: ## Download the Nasdaq ITCH day file NASDAQ_FILE into NASDAQ_RAW_DIR (resumes, checks md5)
+	@$(ITCH2PARQUET) fetch $(NASDAQ_FILE) --dir $(NASDAQ_RAW_DIR)
+
+nasdaq-convert: ## Convert the raw ITCH day file to Parquet tables (NASDAQ_TABLES) in NASDAQ_PARQUET_DIR
+	@$(ITCH2PARQUET) convert --tables $(NASDAQ_TABLES) --price-type fixed \
+		$(NASDAQ_RAW_DIR)/$(NASDAQ_FILE) $(NASDAQ_PARQUET_DIR)/
