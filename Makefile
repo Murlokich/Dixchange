@@ -1,4 +1,4 @@
-.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay gen lint infra-up rebuild-up up down
+.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput gen lint infra-up rebuild-up up down
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -58,9 +58,13 @@ validate-replay: ## Replay the Nasdaq input files on every order book structure 
 analyze-replay: ## Count the order book's calls to its price-level structure per symbol
 	@go run ./nasdaq-replay/cmd/analyze
 
-bench-replay: ## Time one replay: make bench-replay STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv>
+bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv>
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@./bin/bench $(STRUCTURE) $(SYMBOL) $(WARMUP) $(OUT)
+	@./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) $(OUT)
+
+bench-throughput: ## Throughput of every symbol x structure, 5 shuffled rounds, into nasdaq-replay/results/metrics.csv
+	@go build -o bin/bench ./nasdaq-replay/cmd/bench
+	@./nasdaq-replay/bench_throughput.sh
 
 gen: ## Generate code: sqlc
 	@sqlc generate

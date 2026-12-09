@@ -1,0 +1,96 @@
+package main
+
+import (
+	"encoding/csv"
+	"errors"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"time"
+)
+
+// csvHeader is the header of the output file. The file is in long format: one row per metric, all rows of a run sharing
+// its started_at (the process start, UTC), which is the run's key. run is the mode. gogc is the GC setting the process
+// ran with (GOGC environment variable): a percentage, or "off".
+func csvHeader() []string {
+	return []string{
+		"started_at", "commit", "go", "gogc", "symbol", "structure", "warmup", "run", "metric", "value",
+	}
+}
+
+// rows returns the run's CSV rows, one per metric.
+func rows(startedAt time.Time, cfg config, results []metric) [][]string {
+	prefix := []string{
+		startedAt.Format(time.RFC3339Nano), commit(), runtime.Version(), gogc(),
+		cfg.symbol.Name, cfg.structure.Name, strconv.Itoa(cfg.warmup), cfg.modeName,
+	}
+	out := make([][]string, 0, len(results))
+	for _, m := range results {
+		out = append(out, append(append([]string{}, prefix...), m.name, formatValue(m.value)))
+	}
+	return out
+}
+
+// formatValue writes a metric value with as many digits as it needs: counts and nanoseconds come out as integers.
+func formatValue(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// gogc returns the GC percentage the process runs with, or "off". It reads the setting by setting it and restoring it,
+// so it reflects the GOGC environment variable (100 if unset).
+func gogc() string {
+	percent := debug.SetGCPercent(100) //nolint:mnd // any value: it is restored on the next line
+	debug.SetGCPercent(percent)
+	if percent < 0 {
+		return "off"
+	}
+	return strconv.Itoa(percent)
+}
+
+// commit returns the commit the binary was built from, with a -dirty suffix if the tree had uncommitted changes, or
+// "unknown" if the binary carries none (go run, or a build outside the repository).
+func commit() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	revision, modified := "", false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			revision = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if revision == "" {
+		return "unknown"
+	}
+	if modified {
+		return revision + "-dirty"
+	}
+	return revision
+}
+
+// appendCSV appends the rows to the file, creating it if needed, with the header first if the file is empty.
+func appendCSV(path string, rows [][]string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
+	w := csv.NewWriter(f)
+	if info.Size() == 0 {
+		if err := w.Write(csvHeader()); err != nil {
+			return errors.Join(err, f.Close())
+		}
+	}
+	if err := w.WriteAll(rows); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	return f.Close()
+}

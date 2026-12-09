@@ -11,6 +11,9 @@
 # Binaries built by make (bench-replay)
 bin/
 
+# Benchmark results; not published yet
+nasdaq-replay/results/
+
 # Test binary, built with `go test -c`
 *.test
 
