@@ -1,7 +1,7 @@
 // Command analyze replays the Nasdaq input files (see replay.InputDir) once per symbol and counts the calls the order
 // book makes to its price-level structure: Get, Put (a new level), Delete (a removed level) and best-price reads (Min
 // or Max). The counts depend only on the book's logic, not on the structure, so the book is built on one structure,
-// google/btree. Nothing is checked: the events are applied with replay.Apply and the trades are ignored (validation is
+// btree. Nothing is checked: the events are applied with replay.Apply and the trades are ignored (validation is
 // cmd/validate). Only the measured events count (see replay.MeasuredFromSeq). It prints one row per symbol: the
 // measured events and the calls of each kind, each with its share of the measured events.
 // Run it from the repository root: make analyze-replay.
@@ -22,7 +22,7 @@ import (
 )
 
 // analyzedStructure is the structure the book is built on; any would give the same counts.
-const analyzedStructure = "google/btree"
+const analyzedStructure = "btree"
 
 func main() {
 	log.SetFlags(0)

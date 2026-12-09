@@ -7,7 +7,6 @@ import (
 	"github.com/Murlokich/Dixchange/ds/array"
 	"github.com/Murlokich/Dixchange/ds/avltree"
 	"github.com/Murlokich/Dixchange/ds/btree"
-	"github.com/Murlokich/Dixchange/ds/googlebtree"
 	"github.com/Murlokich/Dixchange/ds/rbtree"
 	"github.com/Murlokich/Dixchange/ds/skiplist"
 	"github.com/Murlokich/Dixchange/internal/domain/entity"
@@ -15,7 +14,7 @@ import (
 )
 
 const (
-	// bookDegree is the degree of both B-trees (google/btree and ds/btree), the config default.
+	// bookDegree is the degree of the B-tree (ds/btree), the config default.
 	bookDegree = 8
 
 	// skipListMaxLevel caps the skip list's towers: about log4 of the number of price levels on a side (AMZN has
@@ -58,12 +57,10 @@ func StructureByName(name string) (Structure, error) {
 	return Structure{}, fmt.Errorf("no structure %q (have: %s)", name, strings.Join(names, ", "))
 }
 
-// Structures lists every price-level structure, google/btree (the one the app uses) first.
+// Structures lists every price-level structure that is benchmarked. google/btree (ds/googlebtree, the one the app
+// uses) is not one of them: it is only the reference for the correctness tests of the others.
 func Structures() []Structure {
 	return []Structure{
-		{Name: "google/btree", Initializer: func(bool) orderbook.PriceLevels {
-			return googlebtree.New[int64, *orderbook.PriceLevel](bookDegree)
-		}},
 		{Name: "btree", Initializer: func(bool) orderbook.PriceLevels {
 			return btree.New[int64, *orderbook.PriceLevel](bookDegree)
 		}},

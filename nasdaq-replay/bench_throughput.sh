@@ -10,7 +10,7 @@ WARMUP=${WARMUP:-1}
 OUT=${OUT:-nasdaq-replay/results/metrics.csv}
 
 # The names bench accepts (replay.Structures, replay.Symbols); bench rejects any name it does not know.
-STRUCTURES=(google/btree btree rbtree avltree skiplist array)
+STRUCTURES=(btree rbtree avltree skiplist array)
 SYMBOLS=(AMZN BMNR B IREZ NVDQ)
 
 pairs=()
