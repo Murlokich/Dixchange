@@ -1,4 +1,4 @@
-// Command bench measures one replay of one symbol's events (see replay.InputDir) on one price-level structure, in one
+// Command bench measures the replay of one symbol's events (see replay.InputDir) on one price-level structure, in one
 // of several modes (see modes.go). All five arguments are required:
 //
 //	bench <mode> <structure> <symbol> <warmup> <out.csv>
@@ -7,12 +7,13 @@
 // bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
 // the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
 //
-// Every mode runs the same way: warmup replays first, each into a new book and through the mode itself, their results
-// thrown away; then a new book, a garbage collection that also returns the freed memory to the OS
-// (debug.FreeOSMemory), and one measured replay. The mode owns the measured replay: its
-// loop and what it measures around or inside it. Nothing is checked: the events are applied with replay.Apply and the
-// trades are ignored (validation is cmd/validate); an error from Apply ends the run. The whole file is replayed, from
-// its first event.
+// Every mode runs the same way: warmup replays first, through the mode itself, their results thrown away; then the
+// measured passes. A pass is one replay of the symbol's day into a new book; the number of passes is fixed per symbol
+// (see passesOf), so that every run measures roughly the same number of events. Outside the measurement, each pass
+// first applies the events up to replay.MeasuredFromSeq to its new book (AMZN's first 10%, none for the other symbols),
+// and the previous book is garbage collected and its memory returned to the OS (debug.FreeOSMemory). The mode owns the
+// measured replays: its loop and what it measures around or inside it. Nothing is checked: the events are applied with
+// replay.Apply and the trades are ignored (validation is cmd/validate); an error from Apply ends the run.
 //
 // The result is appended to the CSV file given as the last argument, in long format (see output.go). Run it from the
 // repository root: make bench-replay. Build it with go build (not go run) so that the binary carries the commit it was
@@ -67,6 +68,7 @@ type config struct {
 	structure replay.Structure
 	symbol    replay.Symbol
 	warmup    int
+	passes    int // measured replays, see passesOf
 	out       string
 }
 
@@ -77,7 +79,7 @@ func usage() string {
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
 		"  structure  price-level structure, e.g. rbtree\n" +
 		"  symbol     symbol, e.g. AMZN\n" +
-		"  warmup     number of replays before the measured one, e.g. 1\n" +
+		"  warmup     number of replays before the measured ones, e.g. 1\n" +
 		"  out.csv    CSV file the result rows are appended to"
 }
 
@@ -101,6 +103,9 @@ func parseArgs(args []string) (config, error) {
 		return config{}, err
 	}
 	if cfg.symbol, err = replay.SymbolByName(args[2]); err != nil {
+		return config{}, err
+	}
+	if cfg.passes, err = passesOf(cfg.symbol.Name); err != nil {
 		return config{}, err
 	}
 	return cfg, nil
@@ -135,7 +140,7 @@ func modeNames() []string {
 	return names
 }
 
-// bench loads the symbol's events, runs the warm-up replays and the measured one.
+// bench loads the symbol's events, runs the warm-up replays and the measured passes.
 func bench(cfg config) ([]metric, error) {
 	events, release, err := replay.LoadEvents(cfg.symbol)
 	if err != nil {
@@ -145,24 +150,40 @@ func bench(cfg config) ([]metric, error) {
 	return results, errors.Join(err, release())
 }
 
-// benchEvents runs the warm-up replays through the mode, then the measured one. Each replay gets a new book; the
-// measured one is built before debug.FreeOSMemory, which collects the warm-up books' garbage and returns the freed
-// memory to the OS before the measurement starts. A plain runtime.GC leaves that return to the runtime's background
-// scavenger, which then runs during the measured replay: with the array's ~320 MB per book that slowed the measured
-// replay by up to ~50% (IREZ, 7 Dec 2026).
+// benchEvents runs the warm-up replays through the mode, then the measured passes. The mode gets only the measured
+// events; the ones before them (AMZN only, see replay.MeasuredFromSeq) are applied by newBook.
 func benchEvents(cfg config, events []replay.Event) ([]metric, error) {
-	for i := range cfg.warmup {
-		if _, err := cfg.mode(cfg.structure.NewBook(), events, cfg.symbol.Name); err != nil {
-			return nil, fmt.Errorf("warm-up replay %d: %w", i+1, err)
+	measuredFrom := replay.MeasuredFromSeq(cfg.symbol.Name)
+	first := 0
+	for first < len(events) && events[first].Seq <= measuredFrom {
+		first++
+	}
+	before, measured := events[:first], events[first:]
+	newBook := func() (replay.OrderBook, error) { return openingBook(cfg.structure, before, cfg.symbol.Name) }
+	if cfg.warmup > 0 {
+		if _, err := cfg.mode(newBook, cfg.warmup, measured, cfg.symbol.Name); err != nil {
+			return nil, fmt.Errorf("warm-up: %w", err)
 		}
 	}
-	book := cfg.structure.NewBook()
-	debug.FreeOSMemory()
-	results, err := cfg.mode(book, events, cfg.symbol.Name)
+	results, err := cfg.mode(newBook, cfg.passes, measured, cfg.symbol.Name)
 	if err != nil {
 		return nil, fmt.Errorf("measured replay: %w", err)
 	}
 	return results, nil
+}
+
+// openingBook creates a book, applies the events before the measured ones to it and then runs debug.FreeOSMemory, which
+// collects the previous replay's book and the garbage of the events just applied, and returns the freed memory to the
+// OS. So every replay starts from the same heap: its book just before the measured events. A plain runtime.GC leaves
+// that return to the runtime's background scavenger, which then runs during the measured replay: with the array's
+// ~320 MB per book that slowed the measured replay by up to ~50% (IREZ, 7 Dec 2026).
+func openingBook(structure replay.Structure, before []replay.Event, symbol string) (replay.OrderBook, error) {
+	book := structure.NewBook()
+	if err := replayAll(book, before, symbol); err != nil {
+		return nil, fmt.Errorf("before the measured events: %w", err)
+	}
+	debug.FreeOSMemory()
+	return book, nil
 }
 
 // summary is the one-line report printed after a run: the configuration and every metric.

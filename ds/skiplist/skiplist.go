@@ -30,6 +30,9 @@ type SkipList[K cmp.Ordered, V any] struct {
 	update []*node[K, V]
 }
 
+// minLevelOdds is the smallest usable levelOdds: with 1 every tower would grow to maxLevel.
+const minLevelOdds = 2
+
 // New creates an empty skip list. levelOdds sets the probability p = 1/levelOdds with which a
 // tower grows by one more level (4: p = 1/4). maxLevel caps the height of the towers: it should
 // be about log base levelOdds of the expected number of keys. The seed makes the heights, and so
@@ -38,7 +41,7 @@ func New[K cmp.Ordered, V any](maxLevel, levelOdds int, seed uint64, asc bool) *
 	if maxLevel < 1 {
 		panic("skiplist: maxLevel must be at least 1")
 	}
-	if levelOdds < 2 {
+	if levelOdds < minLevelOdds {
 		panic("skiplist: levelOdds must be at least 2")
 	}
 	return &SkipList[K, V]{

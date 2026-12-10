@@ -63,24 +63,21 @@ func StructureByName(name string) (Structure, error) {
 	return Structure{}, fmt.Errorf("no structure %q (have: %s)", name, strings.Join(names, ", "))
 }
 
-// The parameter grid of TuningStructures.
-var (
-	tuningBTreeDegrees      = []int{2, 4, 8, 16, 32, 64, 128}
-	tuningSkipListLevelOdds = []int{2, 4, 8} // p = 1/2, 1/4, 1/8
-)
-
 // TuningStructures lists one variant of each structure that has a parameter per value of its grid, named
 // <structure>/<parameter>=<value>, e.g. btree/degree=16. They are for choosing the parameters (on the tuning symbol),
 // not for the benchmark. The skip list's height cap is not tuned: it follows from the odds (skipListMaxLevel).
 func TuningStructures() []Structure {
-	structures := make([]Structure, 0, len(tuningBTreeDegrees)+len(tuningSkipListLevelOdds))
-	for _, degree := range tuningBTreeDegrees {
+	bTreeDegrees := []int{2, 4, 8, 16, 32, 64, 128}
+	skipListOdds := []int{2, 4, 8} // p = 1/2, 1/4, 1/8
+
+	structures := make([]Structure, 0, len(bTreeDegrees)+len(skipListOdds))
+	for _, degree := range bTreeDegrees {
 		structures = append(structures, Structure{
 			Name:        fmt.Sprintf("btree/degree=%d", degree),
 			Initializer: bTree(degree),
 		})
 	}
-	for _, odds := range tuningSkipListLevelOdds {
+	for _, odds := range skipListOdds {
 		structures = append(structures, Structure{
 			Name:        fmt.Sprintf("skiplist/odds=%d", odds),
 			Initializer: skipList(odds),
