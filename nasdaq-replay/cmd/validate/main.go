@@ -109,7 +109,7 @@ func run(book replay.OrderBook, events []replay.Event, quotes []replay.BBO, symb
 		if err != nil {
 			return p, fmt.Errorf("event seq %d (%c, order %d): %w", event.Seq, event.Type, event.OrderID, err)
 		}
-		if op == replay.OpSkip {
+		if op == replay.SkipOperation {
 			p.skipped++
 		}
 		p.eventsDone++
@@ -119,15 +119,15 @@ func run(book replay.OrderBook, events []replay.Event, quotes []replay.BBO, symb
 
 // checkTrades checks the trades of an operation against the feed: adds and replaces must not trade, and a replayed
 // execution must trade exactly once, against the order the feed executed, for the executed size at its price.
-func checkTrades(op replay.Op, trades []orderbook.Trade, event *replay.Event) error {
+func checkTrades(op replay.Operation, trades []orderbook.Trade, event *replay.Event) error {
 	switch op {
-	case replay.OpAdd, replay.OpReplace:
+	case replay.AddOperation, replay.ReplaceOperation:
 		if len(trades) > 0 {
 			return fmt.Errorf("%c produced %d trades, the feed shows none", event.Type, len(trades))
 		}
-	case replay.OpMatch:
+	case replay.MatchOperation:
 		return checkExecution(trades, event)
-	case replay.OpSkip, replay.OpReduce, replay.OpCancel:
+	case replay.SkipOperation, replay.ReduceOperation, replay.CancelOperation:
 	}
 	return nil
 }

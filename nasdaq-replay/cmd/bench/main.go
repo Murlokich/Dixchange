@@ -1,5 +1,5 @@
 // Command bench measures the replay of one symbol's events (see replay.InputDir) on one price-level structure, in one
-// of several modes (see modes.go). All six arguments are required:
+// of two modes: throughput (throughput.go) or latency (latency.go). All six arguments are required:
 //
 //	bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>
 //	bench throughput rbtree AMZN 1 "first try" results.csv
@@ -29,7 +29,6 @@ import (
 	"log"
 	"os"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,14 +53,15 @@ func main() {
 	if err = checkHeader(cfg.out); err != nil {
 		log.Fatal(err)
 	}
-	results, err := bench(cfg)
+	res, err := bench(cfg)
 	if err != nil {
 		log.Fatalf("%s on %s (%s): %v", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, err)
 	}
-	if err := appendCSV(cfg.out, rows(startedAt, cfg, results)); err != nil {
+	if err = appendCSV(cfg.out, rows(startedAt, cfg, res.metrics)); err != nil {
 		log.Fatal(err)
 	}
-	if _, err := io.WriteString(os.Stdout, summary(cfg, results)); err != nil {
+	_, err = fmt.Fprintf(os.Stdout, "%s on %s (%s): %s\n", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, res.summary)
+	if err != nil {
 		log.Fatal(err)
 	}
 }
@@ -138,29 +138,19 @@ func listStructures(w io.Writer, set string) error {
 	return err
 }
 
-// modeNames returns the names of the modes, sorted.
-func modeNames() []string {
-	names := make([]string, 0, len(modes()))
-	for name := range modes() {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
-}
-
 // bench loads the symbol's events, runs the warm-up replays and the measured passes.
-func bench(cfg config) ([]metric, error) {
+func bench(cfg config) (result, error) {
 	events, release, err := replay.LoadEvents(cfg.symbol)
 	if err != nil {
-		return nil, err
+		return result{}, err
 	}
-	results, err := benchEvents(cfg, events)
-	return results, errors.Join(err, release())
+	res, err := benchEvents(cfg, events)
+	return res, errors.Join(err, release())
 }
 
 // benchEvents runs the warm-up replays through the mode, then the measured passes. The mode gets only the measured
 // events; the ones before them (AMZN only, see replay.MeasuredFromSeq) are applied by newBook.
-func benchEvents(cfg config, events []replay.Event) ([]metric, error) {
+func benchEvents(cfg config, events []replay.Event) (result, error) {
 	measuredFrom := replay.MeasuredFromSeq(cfg.symbol.Name)
 	first := 0
 	for first < len(events) && events[first].Seq <= measuredFrom {
@@ -170,14 +160,14 @@ func benchEvents(cfg config, events []replay.Event) ([]metric, error) {
 	newBook := func() (replay.OrderBook, error) { return openingBook(cfg.structure, before, cfg.symbol.Name) }
 	if cfg.warmup > 0 {
 		if _, err := cfg.mode(newBook, cfg.warmup, measured, cfg.symbol.Name); err != nil {
-			return nil, fmt.Errorf("warm-up: %w", err)
+			return result{}, fmt.Errorf("warm-up: %w", err)
 		}
 	}
-	results, err := cfg.mode(newBook, cfg.passes, measured, cfg.symbol.Name)
+	res, err := cfg.mode(newBook, cfg.passes, measured, cfg.symbol.Name)
 	if err != nil {
-		return nil, fmt.Errorf("measured replay: %w", err)
+		return result{}, fmt.Errorf("measured replay: %w", err)
 	}
-	return results, nil
+	return res, nil
 }
 
 // openingBook creates a book, applies the events before the measured ones to it and then runs debug.FreeOSMemory, which
@@ -192,15 +182,4 @@ func openingBook(structure replay.Structure, before []replay.Event, symbol strin
 	}
 	debug.FreeOSMemory()
 	return book, nil
-}
-
-// summary is the one-line report printed after a run: the configuration and every metric.
-func summary(cfg config, results []metric) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s on %s (%s):", cfg.symbol.Name, cfg.structure.Name, cfg.modeName)
-	for _, m := range results {
-		fmt.Fprintf(&b, " %s=%s", m.name, formatValue(m.value))
-	}
-	b.WriteString("\n")
-	return b.String()
 }

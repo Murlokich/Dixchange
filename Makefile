@@ -1,4 +1,4 @@
-.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput bench-tuning clear-metrics clear-tuning gen lint infra-up rebuild-up up down
+.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput bench-latency bench-tuning clear-metrics clear-tuning gen lint infra-up rebuild-up up down
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -58,19 +58,28 @@ validate-replay: ## Replay the Nasdaq input files on every order book structure 
 analyze-replay: ## Count the order book's calls to its price-level structure per symbol
 	@go run ./nasdaq-replay/cmd/analyze
 
+# The CPUs all bench targets run on, as a taskset list: by default the fast cores of a CPU that has fast and slow ones
+# (Intel hybrid), all cores on any other CPU. make bench-... CPUS=2-5 picks others, CPUS= turns it off.
+CPUS ?= $(shell cat /sys/devices/cpu_core/cpus 2>/dev/null)
+bench-replay bench-throughput bench-latency bench-tuning: export CPUS := $(CPUS)
+
 bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv> [TAG="what it tests"]
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(OUT)
+	@$(if $(CPUS),taskset -c $(CPUS)) ./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(OUT)
 
 bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@./nasdaq-replay/bench_throughput.sh
+	@./nasdaq-replay/bench.sh
+
+bench-latency: ## Latency of every event for every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv; TAG="what it tests" labels the runs
+	@go build -o bin/bench ./nasdaq-replay/cmd/bench
+	@MODE=latency ./nasdaq-replay/bench.sh
 
 bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@STRUCTURE_SET=tuning SYMBOLS=VYM OUT=nasdaq-replay/results/tuning.csv ./nasdaq-replay/bench_throughput.sh
+	@STRUCTURE_SET=tuning SYMBOLS=VYM OUT=nasdaq-replay/results/tuning.csv ./nasdaq-replay/bench.sh
 
-clear-metrics: ## Empty nasdaq-replay/results/metrics.csv (deletes its runs; the next bench writes the header again)
+clear-metrics: ## Empty nasdaq-replay/results/metrics.csv (deletes its runs, throughput and latency; the next bench writes the header again)
 	@: > nasdaq-replay/results/metrics.csv && echo "emptied nasdaq-replay/results/metrics.csv"
 
 clear-tuning: ## Empty nasdaq-replay/results/tuning.csv (deletes its runs; the next bench writes the header again)

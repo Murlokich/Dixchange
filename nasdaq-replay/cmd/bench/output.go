@@ -24,16 +24,25 @@ func csvHeader() []string {
 }
 
 // rows returns the run's CSV rows, one per metric.
-func rows(startedAt time.Time, cfg config, results []metric) [][]string {
+func rows(startedAt time.Time, cfg config, metrics []metric) [][]string {
 	prefix := []string{
 		startedAt.Format(time.RFC3339Nano), commit(), runtime.Version(), gogc(),
 		cfg.symbol.Name, cfg.structure.Name, strconv.Itoa(cfg.warmup), cfg.modeName, cfg.tag,
 	}
-	out := make([][]string, 0, len(results))
-	for _, m := range results {
+	out := make([][]string, 0, len(metrics))
+	for _, m := range metrics {
 		out = append(out, append(append([]string{}, prefix...), m.name, formatValue(m.value)))
 	}
 	return out
+}
+
+// formatMetrics writes the metrics as name=value pairs on one line, for the printed summary.
+func formatMetrics(metrics []metric) string {
+	pairs := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		pairs = append(pairs, m.name+"="+formatValue(m.value))
+	}
+	return strings.Join(pairs, " ")
 }
 
 // formatValue writes a metric value with as many digits as it needs: counts and nanoseconds come out as integers.

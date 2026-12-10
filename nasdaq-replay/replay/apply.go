@@ -20,16 +20,27 @@ type OrderBook interface {
 	GetBestPriceLevelStats() orderbook.BestPriceLevelStats
 }
 
-// Op is the book operation Apply made of a feed event.
-type Op byte
+// Operation is the book operation Apply made of a feed event.
+type Operation byte
 
 const (
-	OpSkip    Op = iota // not applied: an event the feed handler did not apply either
-	OpAdd               // A, F: AddOrder; the feed shows no trade
-	OpMatch             // E: an incoming order on the opposite side, at the resting order's price and the executed size
-	OpReduce            // C, X, and E up to thresholdExecutionOrderMappingAMZN: Reduce of the resting order
-	OpCancel            // D: CancelOrder
-	OpReplace           // U: Replace with the inherited side; the feed shows no trade
+	// SkipOperation is an event that is not applied, because the feed handler did not apply it either.
+	SkipOperation Operation = iota
+	// AddOperation is AddOrder (A, F); the feed shows no trade.
+	AddOperation
+	// MatchOperation is AddOrder of an incoming order on the opposite side, at the resting order's price and the executed
+	// size (E).
+	MatchOperation
+	// ReduceOperation is Reduce of the resting order (C, X, and E up to thresholdExecutionOrderMappingAMZN).
+	ReduceOperation
+	// CancelOperation is CancelOrder (D).
+	CancelOperation
+	// ReplaceOperation is Replace with the inherited side (U); the feed shows no trade.
+	ReplaceOperation
+
+	// NumberOfOperations is the size of an array indexed by Operation. It must stay last. It is a plain number, not an
+	// Operation, so a switch over the operations does not have to handle it.
+	NumberOfOperations = iota
 )
 
 // ErrNotInBook means the event's order is not in the book: the replay has diverged from the feed.
@@ -75,48 +86,52 @@ func MeasuredFromSeq(symbol string) uint64 {
 }
 
 // Apply applies one feed event to the book and returns the operation it made of the event and the trades the
-// operation produced. It checks nothing about the trades; what the feed expects of them (see Op) is up to the caller.
-// Events the feed handler did not apply either are skipped (OpSkip): unknown order references (side 'N') and adds or
-// replaces with zero size or price. It fails if the event's order is not in the book (ErrNotInBook) or the book fails.
-func Apply(book OrderBook, event *Event, symbol string) (Op, []orderbook.Trade, error) {
+// operation produced. It checks nothing about the trades; what the feed expects of them (see Operation) is up to the
+// caller. Events the feed handler did not apply either are skipped (SkipOperation): unknown order references (side 'N')
+// and adds or replaces with zero size or price. It fails if the event's order is not in the book (ErrNotInBook) or the
+// book fails.
+func Apply(book OrderBook, event *Event, symbol string) (Operation, []orderbook.Trade, error) {
 	if event.Side == 'N' {
-		return OpSkip, nil, nil
+		return SkipOperation, nil, nil
 	}
 	switch event.Type {
 	case 'A', 'F':
 		if event.Size == 0 || event.Price == 0 {
-			return OpSkip, nil, nil
+			return SkipOperation, nil, nil
 		}
 		trades, err := book.AddOrder(newOrder(event.OrderID, sideOf(event.Side), event.Price, event.Size))
-		return OpAdd, trades, err
+		return AddOperation, trades, err
 	case 'E':
 		// AMZN only: executions up to the threshold are applied as reductions (see thresholdExecutionOrderMappingAMZN).
 		if symbol == "AMZN" && event.Seq <= thresholdExecutionOrderMappingAMZN {
-			return OpReduce, nil, reduce(book, event)
+			return ReduceOperation, nil, reduce(book, event)
 		}
-		incoming := newOrder(0, oppositeSideOf(event.Side), event.Price, event.Size)
-		incoming.ID = uuid.New()
-		trades, err := book.AddOrder(incoming)
-		return OpMatch, trades, err
+		// The incoming order needs no ID (it stays uuid.Nil): it always fills completely, so it never rests in the book.
+		trades, err := book.AddOrder(orderbook.Order{
+			Side:              oppositeSideOf(event.Side),
+			Price:             event.Price,
+			RemainingQuantity: int64(event.Size),
+		})
+		return MatchOperation, trades, err
 	case 'C', 'X':
 		// C: execution at a price other than the order's (mostly auctions), applied as a reduction.
 		// X: partial cancel.
-		return OpReduce, nil, reduce(book, event)
+		return ReduceOperation, nil, reduce(book, event)
 	case 'D':
 		ok, err := book.CancelOrder(OrderUUID(event.OrderID))
 		if err == nil && !ok {
 			err = ErrNotInBook
 		}
-		return OpCancel, nil, err
+		return CancelOperation, nil, err
 	case 'U':
 		if event.Size == 0 || event.Price == 0 {
-			return OpSkip, nil, nil
+			return SkipOperation, nil, nil
 		}
 		trades, err := book.Replace(OrderUUID(event.OldOrderID),
 			newOrder(event.OrderID, sideOf(event.Side), event.Price, event.Size))
-		return OpReplace, trades, err
+		return ReplaceOperation, trades, err
 	default:
-		return OpSkip, nil, fmt.Errorf("unknown event type %q", event.Type)
+		return SkipOperation, nil, fmt.Errorf("unknown event type %q", event.Type)
 	}
 }
 

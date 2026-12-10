@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# Runs the throughput mode of bin/bench for every symbol x structure pair, ROUNDS times each, one process per run,
-# appending to OUT. STRUCTURE_SET picks the structures: regular (the benchmarked ones, default) or tuning (the
-# parameter grid, replay.TuningStructures; run it on the tuning symbol: make bench-tuning). Each round runs all pairs once, in a new random order, so that no pair runs back to back and slow
-# drift during the session (temperature, background load) spreads over all pairs evenly.
-# Run it from the repository root, after building bin/bench: make bench-throughput or make bench-tuning.
+# Runs one mode of bin/bench (MODE: throughput, the default, or latency) for every symbol x structure pair, ROUNDS times
+# each, one process per run, appending to OUT. STRUCTURE_SET picks the structures: regular (the benchmarked ones,
+# default) or tuning (the parameter grid, replay.TuningStructures; run it on the tuning symbol: make bench-tuning). Each
+# round runs all pairs once, in a new random order, so that no pair runs back to back and slow drift during the session
+# (temperature, background load) spreads over all pairs evenly.
+# Run it from the repository root, after building bin/bench: make bench-throughput, bench-latency or bench-tuning.
 set -euo pipefail
 
+MODE=${MODE:-throughput}
 ROUNDS=${ROUNDS:-5}
 WARMUP=${WARMUP:-1}
 OUT=${OUT:-nasdaq-replay/results/metrics.csv}
 STRUCTURE_SET=${STRUCTURE_SET:-regular}
 # Free text saying what these runs are for, written to the CSV's tag column.
 TAG=${TAG:-}
+# The CPUs bench may run on, as a taskset list, e.g. 0-11; empty: any. The make targets set it to the fast cores: on a
+# CPU with fast and slow ones, a run that lands on a slow core is not comparable with the others.
+CPUS=${CPUS:-}
 
 # The structure names come from bench itself (replay.Structures or replay.TuningStructures).
 mapfile -t STRUCTURES < <(./bin/bench list "$STRUCTURE_SET")
@@ -26,6 +31,12 @@ for symbol in "${SYMBOLS[@]}"; do
 	done
 done
 
+bench=(./bin/bench)
+if [[ -n $CPUS ]]; then
+	bench=(taskset -c "$CPUS" ./bin/bench)
+	echo "running on CPUs $CPUS"
+fi
+
 mkdir -p "$(dirname "$OUT")"
 total=$((ROUNDS * ${#pairs[@]}))
 done_runs=0
@@ -33,7 +44,7 @@ for round in $(seq 1 "$ROUNDS"); do
 	while read -r symbol structure; do
 		done_runs=$((done_runs + 1))
 		printf '[round %d/%d, run %d/%d] ' "$round" "$ROUNDS" "$done_runs" "$total"
-		./bin/bench throughput "$structure" "$symbol" "$WARMUP" "$TAG" "$OUT"
+		"${bench[@]}" "$MODE" "$structure" "$symbol" "$WARMUP" "$TAG" "$OUT"
 	done < <(printf '%s\n' "${pairs[@]}" | shuf)
 done
 echo "done: $total runs appended to $OUT"
