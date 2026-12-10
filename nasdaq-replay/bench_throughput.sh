@@ -10,6 +10,8 @@ ROUNDS=${ROUNDS:-5}
 WARMUP=${WARMUP:-1}
 OUT=${OUT:-nasdaq-replay/results/metrics.csv}
 STRUCTURE_SET=${STRUCTURE_SET:-regular}
+# Free text saying what these runs are for, written to the CSV's tag column.
+TAG=${TAG:-}
 
 # The structure names come from bench itself (replay.Structures or replay.TuningStructures).
 mapfile -t STRUCTURES < <(./bin/bench list "$STRUCTURE_SET")
@@ -31,7 +33,7 @@ for round in $(seq 1 "$ROUNDS"); do
 	while read -r symbol structure; do
 		done_runs=$((done_runs + 1))
 		printf '[round %d/%d, run %d/%d] ' "$round" "$ROUNDS" "$done_runs" "$total"
-		./bin/bench throughput "$structure" "$symbol" "$WARMUP" "$OUT"
+		./bin/bench throughput "$structure" "$symbol" "$WARMUP" "$TAG" "$OUT"
 	done < <(printf '%s\n' "${pairs[@]}" | shuf)
 done
 echo "done: $total runs appended to $OUT"

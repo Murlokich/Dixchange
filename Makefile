@@ -58,15 +58,15 @@ validate-replay: ## Replay the Nasdaq input files on every order book structure 
 analyze-replay: ## Count the order book's calls to its price-level structure per symbol
 	@go run ./nasdaq-replay/cmd/analyze
 
-bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv>
+bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv> [TAG="what it tests"]
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) $(OUT)
+	@./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(OUT)
 
-bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv
+bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@./nasdaq-replay/bench_throughput.sh
 
-bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning.csv
+bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@STRUCTURE_SET=tuning SYMBOLS=VYM OUT=nasdaq-replay/results/tuning.csv ./nasdaq-replay/bench_throughput.sh
 

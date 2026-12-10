@@ -1,8 +1,10 @@
 // Command bench measures the replay of one symbol's events (see replay.InputDir) on one price-level structure, in one
-// of several modes (see modes.go). All five arguments are required:
+// of several modes (see modes.go). All six arguments are required:
 //
-//	bench <mode> <structure> <symbol> <warmup> <out.csv>
-//	bench throughput rbtree AMZN 1 results.csv
+//	bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>
+//	bench throughput rbtree AMZN 1 "first try" results.csv
+//
+// The tag is free text that says what the run was for; it is only written to the CSV, to filter runs by. It may be "".
 //
 // bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
 // the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
@@ -49,6 +51,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err = checkHeader(cfg.out); err != nil {
+		log.Fatal(err)
+	}
 	results, err := bench(cfg)
 	if err != nil {
 		log.Fatalf("%s on %s (%s): %v", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, err)
@@ -68,24 +73,27 @@ type config struct {
 	structure replay.Structure
 	symbol    replay.Symbol
 	warmup    int
-	passes    int // measured replays, see passesOf
+	passes    int    // measured replays, see passesOf
+	tag       string // free text from the user, see csvHeader
 	out       string
 }
 
 // usage returns the command line, printed with every argument error.
 func usage() string {
-	return "usage: bench <mode> <structure> <symbol> <warmup> <out.csv>\n" +
+	return "usage: bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>\n" +
 		"       bench list regular|tuning\n" +
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
 		"  structure  price-level structure, e.g. rbtree\n" +
 		"  symbol     symbol, e.g. AMZN\n" +
 		"  warmup     number of replays before the measured ones, e.g. 1\n" +
+		"  tag        free text describing the run, for the CSV; may be \"\"\n" +
 		"  out.csv    CSV file the result rows are appended to"
 }
 
-// parseArgs parses the five arguments, all required: mode, structure, symbol, warm-up count and output file.
+// parseArgs parses the six arguments, all required: mode, structure, symbol, warm-up count, tag (may be empty) and
+// output file.
 func parseArgs(args []string) (config, error) {
-	const argCount = 5
+	const argCount = 6
 	if len(args) != argCount {
 		return config{}, fmt.Errorf("want %d arguments, got %d\n%s", argCount, len(args), usage())
 	}
@@ -98,7 +106,7 @@ func parseArgs(args []string) (config, error) {
 		return config{}, fmt.Errorf("warmup must be a non-negative integer, got %q\n%s", args[3], usage())
 	}
 
-	cfg := config{modeName: args[0], mode: m, warmup: warmup, out: args[4]}
+	cfg := config{modeName: args[0], mode: m, warmup: warmup, tag: args[4], out: args[5]}
 	if cfg.structure, err = replay.StructureByName(args[1]); err != nil {
 		return config{}, err
 	}
