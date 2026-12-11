@@ -19,9 +19,11 @@ TAG=${TAG:-}
 # The CPUs bench may run on, as a taskset list, e.g. 0-11; empty: any. The make targets set it to the fast cores: on a
 # CPU with fast and slow ones, a run that lands on a slow core is not comparable with the others.
 CPUS=${CPUS:-}
+# The bench binary to run; another build can be compared with the current one (e.g. a build of an earlier commit).
+BENCH=${BENCH:-./bin/bench}
 
 # The structure names come from bench itself (replay.Structures or replay.TuningStructures).
-mapfile -t STRUCTURES < <(./bin/bench list "$STRUCTURE_SET")
+mapfile -t STRUCTURES < <("$BENCH" list "$STRUCTURE_SET")
 # SYMBOLS overrides the symbols, space-separated. VYM is in the input too but not in the default: it is only for
 # tuning structure parameters (see nasdaq-data/eda.ipynb). bench rejects any name it does not know.
 read -r -a SYMBOLS <<<"${SYMBOLS:-AMZN BMNR B IREZ NVDQ}"
@@ -33,9 +35,9 @@ for symbol in "${SYMBOLS[@]}"; do
 	done
 done
 
-bench=(./bin/bench)
+bench=("$BENCH")
 if [[ -n $CPUS ]]; then
-	bench=(taskset -c "$CPUS" ./bin/bench)
+	bench=(taskset -c "$CPUS" "$BENCH")
 	echo "running on CPUs $CPUS"
 fi
 
