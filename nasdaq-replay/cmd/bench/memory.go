@@ -33,8 +33,9 @@ import (
 // and the book's size. After the window, runtime.GC() runs once more, so that the heap profile "after" includes every
 // allocation of the window (a heap profile shows the state as of the last finished GC).
 //
-// Output, all under dir: one summary row per run appended to memory.csv, the snapshot rows appended to
-// memory_series.csv, and the two heap profiles in profiles/ (overwritten by the next run of the same pair).
+// Output, all under dir: the run's metrics appended to memory.csv in the same long format as the other modes (warmup
+// 0), the snapshot rows appended to memory_series.csv (one row per GC cycle: a series, not metrics), and the two heap
+// profiles in profiles/ (overwritten by the next run of the same pair).
 //
 // The allocation counters (/gc/heap/allocs) are not exact at a given moment: the runtime adds a P's small allocations
 // to them only when the P refills or releases its cached span (runtime/mcache.go), so the objects already taken from
@@ -43,7 +44,7 @@ import (
 // between identical runs. As every allocation is profiled, the summary also gives, from the profile, the allocations
 // whose stack passes through replay.Apply (exactly the replay's own) and through the polling code (should be none).
 const (
-	memoryCSV       = "memory.csv"
+	memoryMode      = "memory"
 	memorySeriesCSV = "memory_series.csv"
 	profilesDir     = "profiles"
 
@@ -134,11 +135,11 @@ func runMemoryCommand(startedAt time.Time, args []string) error {
 	if err != nil {
 		return err
 	}
-	summaryPath, seriesPath := filepath.Join(cfg.dir, memoryCSV), filepath.Join(cfg.dir, memorySeriesCSV)
+	summaryPath, seriesPath := resultsFile(cfg.dir, memoryMode), filepath.Join(cfg.dir, memorySeriesCSV)
 	if err = os.MkdirAll(filepath.Join(cfg.dir, profilesDir), 0o755); err != nil {
 		return err
 	}
-	err = errors.Join(checkHeader(summaryPath, memoryHeader()), checkHeader(seriesPath, seriesHeader()))
+	err = errors.Join(checkHeader(summaryPath, csvHeader()), checkHeader(seriesPath, seriesHeader()))
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,8 @@ func runMemoryCommand(startedAt time.Time, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%s on %s (memory): %w", cfg.symbol.Name, cfg.structure.Name, err)
 	}
-	if err = appendCSV(summaryPath, memoryHeader(), [][]string{memoryRow(startedAt, cfg, res)}); err != nil {
+	run := config{modeName: memoryMode, structure: cfg.structure, symbol: cfg.symbol, tag: cfg.tag}
+	if err = appendCSV(summaryPath, csvHeader(), rows(startedAt, run, memoryMetrics(res))); err != nil {
 		return err
 	}
 	if err = appendCSV(seriesPath, seriesHeader(), seriesRows(startedAt, cfg, res)); err != nil {
@@ -325,26 +327,25 @@ func okIfZero[T int64 | uint64](count T) string {
 	return "FAILED"
 }
 
-func memoryHeader() []string {
-	return []string{
-		startedAtColumn, "mode", symbolColumn, structureColumn, "commit", "go", "gogc", "gomaxprocs", "tag",
-		"events", "allocs_bytes", "allocs_objects", "bytes_per_event", "allocs_per_event", "automatic_cycles",
-		"forced_cycles_in_window", "missed_cycles", "snapshot_count", "snapshot_overflow",
-		"replay_allocs_bytes", "replay_allocs_objects", "polling_allocs_objects",
-	}
-}
-
-func memoryRow(startedAt time.Time, cfg memoryConfig, res memoryResult) []string {
-	u := func(v uint64) string { return strconv.FormatUint(v, 10) }
-	i64 := func(v int64) string { return strconv.FormatInt(v, 10) }
-	perEvent := func(v uint64) string { return formatValue(float64(v) / float64(res.events)) }
-	return []string{
-		startedAt.Format(time.RFC3339Nano), "memory", cfg.symbol.Name, cfg.structure.Name, commit(), runtime.Version(),
-		gogc(), strconv.Itoa(runtime.GOMAXPROCS(0)), cfg.tag, strconv.Itoa(res.events),
-		u(res.allocBytes), u(res.allocObjects), perEvent(res.allocBytes), perEvent(res.allocObjects),
-		u(res.automaticCycles), u(res.forcedCycles), u(res.poll.missedCycles), strconv.Itoa(len(res.snapshots)),
-		strconv.Itoa(res.poll.overflow), i64(res.replayAllocs.bytes), i64(res.replayAllocs.objects),
-		i64(res.pollAllocs.objects),
+// memoryMetrics returns the run's metrics, one CSV row each. gomaxprocs is a setting, not a measurement, but GC work
+// depends on it (the GC uses a quarter of the Ps), so the memory mode records it.
+func memoryMetrics(res memoryResult) []metric {
+	perEvent := func(v uint64) float64 { return float64(v) / float64(res.events) }
+	return []metric{
+		{name: "gomaxprocs", value: float64(runtime.GOMAXPROCS(0))},
+		{name: "events", value: float64(res.events)},
+		{name: "allocs_bytes", value: float64(res.allocBytes)},
+		{name: "allocs_objects", value: float64(res.allocObjects)},
+		{name: "bytes_per_event", value: perEvent(res.allocBytes)},
+		{name: "allocs_per_event", value: perEvent(res.allocObjects)},
+		{name: "automatic_cycles", value: float64(res.automaticCycles)},
+		{name: "forced_cycles_in_window", value: float64(res.forcedCycles)},
+		{name: "missed_cycles", value: float64(res.poll.missedCycles)},
+		{name: "snapshot_count", value: float64(len(res.snapshots))},
+		{name: "snapshot_overflow", value: float64(res.poll.overflow)},
+		{name: "replay_allocs_bytes", value: float64(res.replayAllocs.bytes)},
+		{name: "replay_allocs_objects", value: float64(res.replayAllocs.objects)},
+		{name: "polling_allocs_objects", value: float64(res.pollAllocs.objects)},
 	}
 }
 

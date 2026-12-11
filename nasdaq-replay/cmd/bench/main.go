@@ -1,13 +1,13 @@
 // Command bench measures the replay of one symbol's events (see replay.InputDir) on one price-level structure, in one
 // of two modes: throughput (throughput.go) or latency (latency.go). All six arguments are required:
 //
-//	bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>
-//	bench throughput rbtree AMZN 1 "first try" results.csv
+//	bench <mode> <structure> <symbol> <warmup> <tag> <dir>
+//	bench throughput rbtree AMZN 1 "first try" nasdaq-replay/results/final
 //
 // The tag is free text that says what the run was for; it is only written to the CSV, to filter runs by. It may be "".
 //
-// bench memory <structure> <symbol> <tag> <dir> measures memory instead: one pass, nothing timed, its own
-// output files (see memory.go). It does not use the modes or their arguments.
+// bench memory <structure> <symbol> <tag> <dir> measures memory instead: one pass, nothing timed (see memory.go). It
+// does not use the modes or their arguments, but writes its result the same way.
 //
 // bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
 // the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
@@ -20,9 +20,9 @@
 // measured replays: its loop and what it measures around or inside it. Nothing is checked: the events are applied with
 // replay.Apply and the trades are ignored (validation is cmd/validate); an error from Apply ends the run.
 //
-// The result is appended to the CSV file given as the last argument, in long format (see output.go). Run it from the
-// repository root: make bench-replay. Build it with go build (not go run) so that the binary carries the commit it was
-// built from.
+// The result is appended to <dir>/<mode>.csv (throughput.csv, latency.csv, memory.csv): every mode has its own file,
+// all in the same long format (see output.go). Run it from the repository root: make bench-replay. Build it with go
+// build (not go run) so that the binary carries the commit it was built from.
 package main
 
 import (
@@ -67,14 +67,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = checkHeader(cfg.out, csvHeader()); err != nil {
+	if err = checkHeader(cfg.out(), csvHeader()); err != nil {
 		log.Fatal(err)
 	}
 	res, err := bench(cfg)
 	if err != nil {
 		log.Fatalf("%s on %s (%s): %v", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, err)
 	}
-	if err = appendCSV(cfg.out, csvHeader(), rows(startedAt, cfg, res.metrics)); err != nil {
+	if err = appendCSV(cfg.out(), csvHeader(), rows(startedAt, cfg, res.metrics)); err != nil {
 		log.Fatal(err)
 	}
 	_, err = fmt.Fprintf(os.Stdout, "%s on %s (%s): %s\n", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, res.summary)
@@ -92,12 +92,17 @@ type config struct {
 	warmup    int
 	passes    int    // measured replays, see passesOf
 	tag       string // free text from the user, see csvHeader
-	out       string
+	dir       string // the results directory, see out
+}
+
+// out is the run's CSV file: one per mode, in the results directory.
+func (c config) out() string {
+	return resultsFile(c.dir, c.modeName)
 }
 
 // usage returns the command line, printed with every argument error.
 func usage() string {
-	return "usage: bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>\n" +
+	return "usage: bench <mode> <structure> <symbol> <warmup> <tag> <dir>\n" +
 		memoryUsage() + "\n" +
 		"       bench list regular|tuning\n" +
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
@@ -105,11 +110,11 @@ func usage() string {
 		"  symbol     symbol, e.g. AMZN\n" +
 		"  warmup     number of replays before the measured ones, e.g. 1\n" +
 		"  tag        free text describing the run, for the CSV; may be \"\"\n" +
-		"  out.csv    CSV file the result rows are appended to"
+		"  dir        results directory: the rows are appended to <dir>/<mode>.csv"
 }
 
 // parseArgs parses the six arguments, all required: mode, structure, symbol, warm-up count, tag (may be empty) and
-// output file.
+// results directory.
 func parseArgs(args []string) (config, error) {
 	const argCount = 6
 	if len(args) != argCount {
@@ -124,7 +129,7 @@ func parseArgs(args []string) (config, error) {
 		return config{}, fmt.Errorf("warmup must be a non-negative integer, got %q\n%s", args[3], usage())
 	}
 
-	cfg := config{modeName: args[0], mode: m, warmup: warmup, tag: args[4], out: args[5]}
+	cfg := config{modeName: args[0], mode: m, warmup: warmup, tag: args[4], dir: args[5]}
 	if cfg.structure, err = replay.StructureByName(args[1]); err != nil {
 		return config{}, err
 	}

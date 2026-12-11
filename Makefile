@@ -1,4 +1,4 @@
-.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput bench-latency bench-memory bench-tuning clear-metrics clear-tuning gen lint infra-up rebuild-up up down
+.PHONY: help fmt env unit-test e2e-test fuzz fuzz-steps fuzz-replay validate-replay analyze-replay bench-replay bench-throughput bench-latency bench-memory bench-tuning clear-results clear-tuning gen lint infra-up rebuild-up up down
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -63,31 +63,31 @@ analyze-replay: ## Count the order book's calls to its price-level structure and
 CPUS ?= $(shell cat /sys/devices/cpu_core/cpus 2>/dev/null)
 bench-replay bench-throughput bench-latency bench-memory bench-tuning: export CPUS := $(CPUS)
 
-bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> OUT=<file.csv> [TAG="what it tests"]
+bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE=<name> SYMBOL=<name> WARMUP=<n> [DIR=<results dir>] [TAG="what it tests"]; appends to DIR/MODE.csv (default nasdaq-replay/results/final)
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@$(if $(CPUS),taskset -c $(CPUS)) ./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(OUT)
+	@$(if $(CPUS),taskset -c $(CPUS)) ./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(or $(DIR),nasdaq-replay/results/final)
 
-bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv; TAG="what it tests" labels the runs
+bench-throughput: ## Throughput of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/final/throughput.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@./nasdaq-replay/bench.sh
 
-bench-latency: ## Latency of every event for every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/metrics.csv; TAG="what it tests" labels the runs
+bench-latency: ## Latency of every event for every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/final/latency.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@MODE=latency ./nasdaq-replay/bench.sh
 
-bench-memory: ## Memory of one replay (allocations, GC cycles, heap profiles) of every symbol x structure, once each, into nasdaq-replay/results (memory.csv, memory_series.csv, profiles/)
+bench-memory: ## Memory of one replay (allocations, GC cycles, heap profiles) of every symbol x structure, once each, into nasdaq-replay/results/final (memory.csv, memory_series.csv, profiles/)
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@MODE=memory ROUNDS=1 ./nasdaq-replay/bench.sh
 
-bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning.csv; TAG="what it tests" labels the runs
+bench-tuning: ## Throughput of the parameter grid (B-tree degree, skip list odds) on VYM in ROUNDS rounds (default 5), into nasdaq-replay/results/tuning/throughput.csv; TAG="what it tests" labels the runs
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
-	@STRUCTURE_SET=tuning SYMBOLS=VYM OUT=nasdaq-replay/results/tuning.csv ./nasdaq-replay/bench.sh
+	@STRUCTURE_SET=tuning SYMBOLS=VYM DIR=nasdaq-replay/results/tuning ./nasdaq-replay/bench.sh
 
-clear-metrics: ## Empty nasdaq-replay/results/metrics.csv (deletes its runs, throughput and latency; the next bench writes the header again)
-	@: > nasdaq-replay/results/metrics.csv && echo "emptied nasdaq-replay/results/metrics.csv"
+clear-results: ## Delete the benchmark results in nasdaq-replay/results/final (throughput.csv, latency.csv, memory.csv, memory_series.csv, profiles/); not the tuning results
+	@rm -rf nasdaq-replay/results/final && echo "deleted nasdaq-replay/results/final"
 
-clear-tuning: ## Empty nasdaq-replay/results/tuning.csv (deletes its runs; the next bench writes the header again)
-	@: > nasdaq-replay/results/tuning.csv && echo "emptied nasdaq-replay/results/tuning.csv"
+clear-tuning: ## Delete the tuning results (nasdaq-replay/results/tuning/throughput.csv)
+	@rm -f nasdaq-replay/results/tuning/throughput.csv && echo "deleted nasdaq-replay/results/tuning/throughput.csv"
 
 gen: ## Generate code: sqlc
 	@sqlc generate

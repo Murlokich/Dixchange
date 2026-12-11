@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -28,6 +29,11 @@ func csvHeader() []string {
 	return []string{
 		startedAtColumn, "commit", "go", "gogc", symbolColumn, structureColumn, "warmup", "run", "tag", "metric", "value",
 	}
+}
+
+// resultsFile returns the CSV file of a mode in the results directory: <dir>/<mode>.csv.
+func resultsFile(dir, mode string) string {
+	return filepath.Join(dir, mode+".csv")
 }
 
 // rows returns the run's CSV rows, one per metric.
@@ -97,7 +103,7 @@ func commit() string {
 // headers), e.g. from an older version of bench: appending to it would mix rows with different columns. A missing or
 // empty file is fine. It runs before the benchmark, so that no run is measured and then lost.
 func checkHeader(path string, want []string) error {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // the results directory is the user's command-line argument
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -118,8 +124,14 @@ func checkHeader(path string, want []string) error {
 	return nil
 }
 
-// appendCSV appends the rows to the file, creating it if needed, with the header first if the file is empty.
+// appendCSV appends the rows to the file, creating it and its directory if needed, with the header first if the file is
+// empty.
 func appendCSV(path string, header []string, rows [][]string) error {
+	//nolint:gosec // the results directory is the user's command-line argument
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	//nolint:gosec // the results directory is the user's command-line argument
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
