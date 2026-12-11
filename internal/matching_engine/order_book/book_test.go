@@ -710,6 +710,64 @@ func TestBook_GetBestPriceLevelStats_TopLevels(t *testing.T) {
 	}, stats)
 }
 
+// An empty book has no levels and no orders.
+func TestBook_GetDepthAndOrdersCount_EmptyBook(t *testing.T) {
+	book := newTestBook()
+
+	bids, asks := book.GetDepth()
+	assert.Equal(t, 0, bids)
+	assert.Equal(t, 0, asks)
+	assert.Equal(t, 0, book.GetOrdersCount())
+}
+
+// The depth counts price levels per side and the orders count counts orders on both sides; both follow adds, a fill
+// that uses up a level, a partial fill, a cancel and a reduce.
+func TestBook_GetDepthAndOrdersCount(t *testing.T) {
+	book := newTestBook()
+	orders := prepOrders([]orderInput{
+		{side: Buy, price: 100, quantity: 10},
+		{side: Buy, price: 100, quantity: 5},
+		{side: Buy, price: 99, quantity: 7},
+		{side: Sell, price: 105, quantity: 3},
+		{side: Sell, price: 106, quantity: 8},
+	})
+	for _, order := range orders {
+		addRestingOrder(t, book, order)
+	}
+	assertDepthAndCount(t, book, 2, 2, 5)
+
+	// A buy for 3 at 105 uses up the 105 ask level and does not rest.
+	buy := prepOrders([]orderInput{{side: Buy, price: 105, quantity: 3}})[0]
+	trades, err := book.AddOrder(*buy)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	assertDepthAndCount(t, book, 2, 1, 4)
+
+	// A sell for 4 at 100 fills part of the first bid: no level or order goes away.
+	sell := prepOrders([]orderInput{{side: Sell, price: 100, quantity: 4}})[0]
+	trades, err = book.AddOrder(*sell)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	assertDepthAndCount(t, book, 2, 1, 4)
+
+	// Cancelling the only bid at 99 removes its level; reducing a bid at 100 by all of it removes the order only.
+	ok, err := book.CancelOrder(orders[2].ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = book.Reduce(orders[1].ID, 5)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assertDepthAndCount(t, book, 1, 1, 2)
+}
+
+func assertDepthAndCount(t *testing.T, book *Book, wantBids, wantAsks, wantOrders int) {
+	t.Helper()
+	bids, asks := book.GetDepth()
+	assert.Equal(t, wantBids, bids, "bid levels")
+	assert.Equal(t, wantAsks, asks, "ask levels")
+	assert.Equal(t, wantOrders, book.GetOrdersCount(), "orders")
+}
+
 // Adds an order that is expected to rest in the book without matching anything.
 func addRestingOrder(t *testing.T, book *Book, order *Order) {
 	t.Helper()

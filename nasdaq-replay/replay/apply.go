@@ -12,12 +12,14 @@ import (
 )
 
 // OrderBook is the matching engine's order book plus the operations needed to replay feed data and to compare the
-// book with the Nasdaq BBO table.
+// book with the Nasdaq BBO table, and to describe its size.
 type OrderBook interface {
 	engine.OrderBook
 	Reduce(id uuid.UUID, quantity int64) (bool, error)
 	Replace(id uuid.UUID, order orderbook.Order) ([]orderbook.Trade, error)
 	GetBestPriceLevelStats() orderbook.BestPriceLevelStats
+	GetDepth() (int, int) // price levels: bids, asks
+	GetOrdersCount() int
 }
 
 // Operation is the book operation Apply made of a feed event.

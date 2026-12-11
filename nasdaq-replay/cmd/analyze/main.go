@@ -4,6 +4,11 @@
 // btree. Nothing is checked: the events are applied with replay.Apply and the trades are ignored (validation is
 // cmd/validate). Only the measured events count (see replay.MeasuredFromSeq). It prints one row per symbol: the
 // measured events and the calls of each kind, each with its share of the measured events.
+//
+// It also measures the book's size after every event: price levels per side (GetDepth) and resting orders
+// (GetOrdersCount). Over the measured events each goes into a histogram, printed as a second table (percentiles and
+// maximum per symbol). Over the whole day, the size after every 1/200 of the events is written with the event's seq to
+// sizeCSV, one row per point (see book_size.go).
 // Run it from the repository root: make analyze-replay.
 package main
 
@@ -43,8 +48,12 @@ func main() {
 		}
 		analyses = append(analyses, a)
 	}
+	if err := writeSizeCSV(sizeCSV, analyses); err != nil {
+		log.Fatal(err)
+	}
 	var b strings.Builder
 	writeAnalyses(&b, analyses)
+	fmt.Fprintf(&b, "\nSize points (%d per symbol over the whole day): %s\n", sizePoints, sizeCSV)
 	if _, err := io.WriteString(os.Stdout, b.String()); err != nil {
 		log.Fatal(err)
 	}
@@ -63,13 +72,16 @@ func (c levelCounts) total() int {
 	return c.get + c.put + c.delete + c.best
 }
 
-// analysis is one symbol's result: the seq after which events are measured, the measured events and their calls.
+// analysis is one symbol's result: the seq after which events are measured, the measured events and their calls, the
+// book's size over the measured events and its size at sizePoints points of the whole day.
 type analysis struct {
 	symbol       string
 	measuredFrom uint64
 	unmeasured   int // events up to measuredFrom: applied, not counted
 	events       int // measured events
 	counts       levelCounts
+	sizes        []sizeStatistics
+	points       []sizePoint
 }
 
 // counter is where the countingLevels of both sides add their calls: the analysis's counts, or a discarded
@@ -114,7 +126,8 @@ func (c countingLevels) Max() (int64, *orderbook.PriceLevel, bool) {
 }
 
 // analyzeSymbol replays the symbol's events into a new book on structure s with counting sides. The events up to
-// replay.MeasuredFromSeq are applied without being counted; the rest are counted.
+// replay.MeasuredFromSeq are applied without being counted or their size recorded; the rest are counted and recorded.
+// The size points cover all events.
 func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
 	events, release, err := replay.LoadEvents(symbol)
 	if err != nil {
@@ -130,23 +143,38 @@ func analyzeSymbol(symbol replay.Symbol, s replay.Structure) (analysis, error) {
 	c := &counter{current: &discarded}
 	book := orderbook.NewBook(entity.Pair{},
 		countingLevels{inner: s.Initializer(false), counter: c}, countingLevels{inner: s.Initializer(true), counter: c})
+	histograms := newSizeHistograms()
+	a.points = make([]sizePoint, 0, sizePoints)
 	for i := range events {
 		if i == a.unmeasured {
 			c.current = &a.counts
 		}
 		event := &events[i]
 		if _, _, err := replay.Apply(book, event, symbol.Name); err != nil {
-			err = fmt.Errorf("event seq %d (%c, order %d): %w", event.Seq, event.Type, event.OrderID, err)
-			return analysis{}, errors.Join(err, release())
+			return analysis{}, errors.Join(eventError(event, err), release())
+		}
+		size := sizeOf(book)
+		if i >= a.unmeasured {
+			if err := histograms.record(size); err != nil {
+				return analysis{}, errors.Join(eventError(event, err), release())
+			}
+		}
+		for len(a.points) < sizePoints && pointIndex(len(a.points), len(events)) <= i {
+			a.points = append(a.points, sizePoint{seq: event.Seq, size: size})
 		}
 	}
+	a.sizes = histograms.statistics()
 	return a, release()
 }
 
-// writeAnalyses writes one row per symbol (measured events, then each kind of call with its share of them), followed
-// by a note for every symbol whose first events are not counted.
+// eventError adds to err the event it happened on.
+func eventError(event *replay.Event, err error) error {
+	return fmt.Errorf("event seq %d (%c, order %d): %w", event.Seq, event.Type, event.OrderID, err)
+}
+
+// writeAnalyses writes one row per symbol (measured events, then each kind of call with its share of them), a note for
+// every symbol whose first events are not counted, and the table of the book's size over the measured events.
 func writeAnalyses(b *strings.Builder, analyses []analysis) {
-	const indent = ""
 	header := []string{"SYMBOL", "EVENTS", "GET", "PUT", "DELETE", "BEST", "CALLS"}
 	rows := make([][]string, 0, len(analyses))
 	for _, a := range analyses {
@@ -156,23 +184,31 @@ func writeAnalyses(b *strings.Builder, analyses []analysis) {
 			withShare(a.counts.total(), a.events),
 		})
 	}
-
-	widths := make([]int, len(header))
-	for _, row := range append([][]string{header}, rows...) {
-		for i, cell := range row {
-			widths[i] = max(widths[i], len(cell))
-		}
-	}
-	writeRow(b, indent, header, widths)
-	for _, row := range rows {
-		writeRow(b, indent, row, widths)
-	}
+	writeTable(b, header, rows)
 
 	for _, a := range analyses {
 		if a.unmeasured > 0 {
 			fmt.Fprintf(b, "\n%s: counted after seq %s; the %s events before are applied, not counted.\n",
 				a.symbol, groupDigits(strconv.FormatUint(a.measuredFrom, 10)), formatCount(a.unmeasured))
 		}
+	}
+
+	b.WriteString("\nBook size after each measured event (price levels per side, resting orders on both sides):\n")
+	sizeHeader, sizeRows := sizeTable(analyses)
+	writeTable(b, sizeHeader, sizeRows)
+}
+
+// writeTable writes the header and the rows, each column padded to its widest cell.
+func writeTable(b *strings.Builder, header []string, rows [][]string) {
+	widths := make([]int, len(header))
+	for _, row := range append([][]string{header}, rows...) {
+		for i, cell := range row {
+			widths[i] = max(widths[i], len(cell))
+		}
+	}
+	writeRow(b, header, widths)
+	for _, row := range rows {
+		writeRow(b, row, widths)
 	}
 }
 
@@ -186,10 +222,9 @@ func withShare(calls, events int) string {
 	return formatCount(calls) + " (" + share + ")"
 }
 
-// writeRow writes the cells after indent, each padded to its column's width plus a gap, the last one unpadded.
-func writeRow(b *strings.Builder, indent string, cells []string, widths []int) {
+// writeRow writes the cells, each padded to its column's width plus a gap, the last one unpadded.
+func writeRow(b *strings.Builder, cells []string, widths []int) {
 	const columnGap = 2
-	b.WriteString(indent)
 	for i, cell := range cells {
 		b.WriteString(cell)
 		if i < len(cells)-1 {

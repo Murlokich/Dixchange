@@ -55,7 +55,7 @@ fuzz-replay: ## Run one saved fuzz input against all the ordered maps: make fuzz
 validate-replay: ## Replay the Nasdaq input files on every order book structure and check them against the BBO
 	@go run ./nasdaq-replay/cmd/validate
 
-analyze-replay: ## Count the order book's calls to its price-level structure per symbol
+analyze-replay: ## Count the order book's calls to its price-level structure and measure the book's size per symbol
 	@go run ./nasdaq-replay/cmd/analyze
 
 # The CPUs all bench targets run on, as a taskset list: by default the fast cores of a CPU that has fast and slow ones

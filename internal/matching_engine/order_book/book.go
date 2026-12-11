@@ -128,6 +128,18 @@ func (b *Book) GetBestPriceLevelStats() BestPriceLevelStats {
 	return stats
 }
 
+// GetDepth returns the number of price levels on each side: the bids first, then the asks (the order of
+// GetBestPriceLevelStats). Used for describing the book in replays and tests.
+func (b *Book) GetDepth() (int, int) {
+	return b.bids.levels.Len(), b.asks.levels.Len()
+}
+
+// GetOrdersCount returns the number of orders resting in the book, on both sides together. Used for describing the
+// book in replays and tests.
+func (b *Book) GetOrdersCount() int {
+	return len(b.orders)
+}
+
 // NewBook creates an empty book for pair on top of the given price-level structures, one per side. They must be
 // empty (each side's cached best level starts empty) and two different instances; the book owns them from now on.
 func NewBook(pair entity.Pair, asks, bids PriceLevels) *Book {
