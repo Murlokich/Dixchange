@@ -6,6 +6,9 @@
 //
 // The tag is free text that says what the run was for; it is only written to the CSV, to filter runs by. It may be "".
 //
+// bench memory <structure> <symbol> <tag> <dir> measures memory instead: one pass, nothing timed, its own
+// output files (see memory.go). It does not use the modes or their arguments.
+//
 // bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
 // the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
 //
@@ -28,6 +31,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -37,8 +41,21 @@ import (
 )
 
 func main() {
+	// The memory command profiles every allocation. The rate is set first, before anything is allocated, and only
+	// there: profiling slows the other modes down.
+	memoryCommand := len(os.Args) > 1 && os.Args[1] == "memory"
+	if memoryCommand {
+		runtime.MemProfileRate = 1 //nolint:reassign // the documented way to set the rate, as early as possible
+	}
 	log.SetFlags(0)
 	startedAt := time.Now().UTC()
+
+	if memoryCommand {
+		if err := runMemoryCommand(startedAt, os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	if len(os.Args) == 3 && os.Args[1] == "list" {
 		if err := listStructures(os.Stdout, os.Args[2]); err != nil {
@@ -50,14 +67,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = checkHeader(cfg.out); err != nil {
+	if err = checkHeader(cfg.out, csvHeader()); err != nil {
 		log.Fatal(err)
 	}
 	res, err := bench(cfg)
 	if err != nil {
 		log.Fatalf("%s on %s (%s): %v", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, err)
 	}
-	if err = appendCSV(cfg.out, rows(startedAt, cfg, res.metrics)); err != nil {
+	if err = appendCSV(cfg.out, csvHeader(), rows(startedAt, cfg, res.metrics)); err != nil {
 		log.Fatal(err)
 	}
 	_, err = fmt.Fprintf(os.Stdout, "%s on %s (%s): %s\n", cfg.symbol.Name, cfg.structure.Name, cfg.modeName, res.summary)
@@ -81,6 +98,7 @@ type config struct {
 // usage returns the command line, printed with every argument error.
 func usage() string {
 	return "usage: bench <mode> <structure> <symbol> <warmup> <tag> <out.csv>\n" +
+		memoryUsage() + "\n" +
 		"       bench list regular|tuning\n" +
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
 		"  structure  price-level structure, e.g. rbtree\n" +

@@ -14,12 +14,19 @@ import (
 	"time"
 )
 
+// Columns every output file has: the process start (the run's key), the symbol and the structure.
+const (
+	startedAtColumn = "started_at"
+	symbolColumn    = "symbol"
+	structureColumn = "structure"
+)
+
 // csvHeader is the header of the output file. The file is in long format: one row per metric, all rows of a run sharing
 // its started_at (the process start, UTC), which is the run's key. run is the mode. gogc is the GC setting the process
 // ran with (GOGC environment variable): a percentage, or "off". tag is the user's description of the run, often empty.
 func csvHeader() []string {
 	return []string{
-		"started_at", "commit", "go", "gogc", "symbol", "structure", "warmup", "run", "tag", "metric", "value",
+		startedAtColumn, "commit", "go", "gogc", symbolColumn, structureColumn, "warmup", "run", "tag", "metric", "value",
 	}
 }
 
@@ -86,10 +93,10 @@ func commit() string {
 	return revision
 }
 
-// checkHeader fails if the file already has rows under another header than csvHeader, e.g. from an older version of
-// bench: appending to it would mix rows with different columns. A missing or empty file is fine. It runs before the
-// benchmark, so that no run is measured and then lost.
-func checkHeader(path string) error {
+// checkHeader fails if the file already has rows under another header than want (csvHeader, or the memory command's
+// headers), e.g. from an older version of bench: appending to it would mix rows with different columns. A missing or
+// empty file is fine. It runs before the benchmark, so that no run is measured and then lost.
+func checkHeader(path string, want []string) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -104,15 +111,15 @@ func checkHeader(path string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if !slices.Equal(header, csvHeader()) {
+	if !slices.Equal(header, want) {
 		return fmt.Errorf("%s has other columns than this version of bench writes:\n  file:  %s\n  bench: %s\n"+
-			"use another file or clear this one", path, strings.Join(header, ","), strings.Join(csvHeader(), ","))
+			"use another file or clear this one", path, strings.Join(header, ","), strings.Join(want, ","))
 	}
 	return nil
 }
 
 // appendCSV appends the rows to the file, creating it if needed, with the header first if the file is empty.
-func appendCSV(path string, rows [][]string) error {
+func appendCSV(path string, header []string, rows [][]string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
@@ -123,7 +130,7 @@ func appendCSV(path string, rows [][]string) error {
 	}
 	w := csv.NewWriter(f)
 	if info.Size() == 0 {
-		if err := w.Write(csvHeader()); err != nil {
+		if err := w.Write(header); err != nil {
 			return errors.Join(err, f.Close())
 		}
 	}

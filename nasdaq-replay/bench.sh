@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Runs one mode of bin/bench (MODE: throughput, the default, or latency) for every symbol x structure pair, ROUNDS times
-# each, one process per run, appending to OUT. STRUCTURE_SET picks the structures: regular (the benchmarked ones,
-# default) or tuning (the parameter grid, replay.TuningStructures; run it on the tuning symbol: make bench-tuning). Each
-# round runs all pairs once, in a new random order, so that no pair runs back to back and slow drift during the session
-# (temperature, background load) spreads over all pairs evenly.
-# Run it from the repository root, after building bin/bench: make bench-throughput, bench-latency or bench-tuning.
+# Runs one mode of bin/bench (MODE: throughput, the default, latency, or memory) for every symbol x structure pair, ROUNDS
+# times each, one process per run, appending to OUT. For memory, OUT is the results directory (memory.csv,
+# memory_series.csv, profiles/) and the warm-up is not used. STRUCTURE_SET picks the structures: regular (the
+# benchmarked ones, default) or tuning (the parameter grid, replay.TuningStructures; run it on the tuning symbol: make
+# bench-tuning). Each round runs all pairs once, in a new random order, so that no pair runs back to back and slow drift
+# during the session (temperature, background load) spreads over all pairs evenly.
+# Run it from the repository root, after building bin/bench: make bench-throughput, bench-latency, bench-memory or
+# bench-tuning.
 set -euo pipefail
 
 MODE=${MODE:-throughput}
 ROUNDS=${ROUNDS:-5}
 WARMUP=${WARMUP:-1}
-OUT=${OUT:-nasdaq-replay/results/metrics.csv}
+if [[ $MODE == memory ]]; then
+	OUT=${OUT:-nasdaq-replay/results}
+else
+	OUT=${OUT:-nasdaq-replay/results/metrics.csv}
+fi
 STRUCTURE_SET=${STRUCTURE_SET:-regular}
 # Free text saying what these runs are for, written to the CSV's tag column.
 TAG=${TAG:-}
@@ -44,7 +50,11 @@ for round in $(seq 1 "$ROUNDS"); do
 	while read -r symbol structure; do
 		done_runs=$((done_runs + 1))
 		printf '[round %d/%d, run %d/%d] ' "$round" "$ROUNDS" "$done_runs" "$total"
-		"${bench[@]}" "$MODE" "$structure" "$symbol" "$WARMUP" "$TAG" "$OUT"
+		if [[ $MODE == memory ]]; then
+			"${bench[@]}" memory "$structure" "$symbol" "$TAG" "$OUT"
+		else
+			"${bench[@]}" "$MODE" "$structure" "$symbol" "$WARMUP" "$TAG" "$OUT"
+		fi
 	done < <(printf '%s\n' "${pairs[@]}" | shuf)
 done
 echo "done: $total runs appended to $OUT"
