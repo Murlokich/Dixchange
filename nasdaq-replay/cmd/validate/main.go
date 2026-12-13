@@ -17,9 +17,9 @@ import (
 	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
 )
 
-// validatedStructures are the benchmarked structures, plain and with the price -> level hash map ("+map").
+// validatedStructures are the benchmarked structures, plain and with the price -> level hash map ("+map"), each once.
 func validatedStructures() []replay.Structure {
-	return append(replay.Structures(), replay.LevelMapStructures()...)
+	return replay.Unique(append(replay.Structures(), replay.LevelMapStructures()...))
 }
 
 func main() {

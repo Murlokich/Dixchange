@@ -13,6 +13,8 @@ bin/
 
 # Benchmark results; not published yet
 nasdaq-replay/results/
+# Personal checklist for running the benchmarks
+nasdaq-replay/RUNNING.md
 
 # Test binary, built with `go test -c`
 *.test
