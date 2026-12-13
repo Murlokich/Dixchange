@@ -17,6 +17,11 @@ import (
 	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
 )
 
+// validatedStructures are the benchmarked structures, plain and with the price -> level hash map ("+map").
+func validatedStructures() []replay.Structure {
+	return append(replay.Structures(), replay.LevelMapStructures()...)
+}
+
 func main() {
 	log.SetFlags(0)
 
@@ -24,7 +29,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	results := make([]result, 0, len(symbols)*len(replay.Structures()))
+	results := make([]result, 0, len(symbols)*len(validatedStructures()))
 	for _, symbol := range symbols {
 		results = append(results, validateSymbol(symbol)...)
 	}
@@ -68,8 +73,8 @@ func validateSymbol(symbol replay.Symbol) []result {
 	if err != nil {
 		return []result{{symbol: symbol.Name, structure: "-", err: errors.Join(err, releaseEvents())}}
 	}
-	results := make([]result, 0, len(replay.Structures())+1)
-	for _, s := range replay.Structures() {
+	results := make([]result, 0, len(validatedStructures())+1)
+	for _, s := range validatedStructures() {
 		results = append(results, validateOn(s, symbol.Name, events, quotes))
 	}
 	if err := errors.Join(releaseQuotes(), releaseEvents()); err != nil {

@@ -2,11 +2,13 @@ package replay
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Murlokich/Dixchange/ds/array"
 	"github.com/Murlokich/Dixchange/ds/avltree"
 	"github.com/Murlokich/Dixchange/ds/btree"
+	"github.com/Murlokich/Dixchange/ds/hashindex"
 	"github.com/Murlokich/Dixchange/ds/rbtree"
 	"github.com/Murlokich/Dixchange/ds/skiplist"
 	"github.com/Murlokich/Dixchange/internal/domain/entity"
@@ -35,6 +37,9 @@ const (
 	oneDollar = 10_000
 	centTick  = 100
 	maxPrice  = 1_999_999_900
+
+	// arrayName is the array's name in Structures; LevelMapStructures takes it without a map.
+	arrayName = "array"
 )
 
 // Structure is a price-level structure the book can be built on. Initializer creates an empty instance for one side
@@ -49,10 +54,10 @@ func (s Structure) NewBook() *orderbook.Book {
 	return orderbook.NewBook(entity.Pair{}, s.Initializer(false), s.Initializer(true))
 }
 
-// StructureByName returns the structure with the given name from Structures or TuningStructures; the error lists the
-// available ones.
+// StructureByName returns the structure with the given name from Structures, LevelMapStructures or TuningStructures;
+// the error lists the available ones.
 func StructureByName(name string) (Structure, error) {
-	structures := append(Structures(), TuningStructures()...)
+	structures := Unique(slices.Concat(Structures(), LevelMapStructures(), TuningStructures()))
 	names := make([]string, len(structures))
 	for i, s := range structures {
 		if s.Name == name {
@@ -61,6 +66,19 @@ func StructureByName(name string) (Structure, error) {
 		names[i] = s.Name
 	}
 	return Structure{}, fmt.Errorf("no structure %q (have: %s)", name, strings.Join(names, ", "))
+}
+
+// Unique returns structures without repeated names, keeping the first of each (the array is in both Structures and
+// LevelMapStructures).
+func Unique(structures []Structure) []Structure {
+	seen := make(map[string]bool, len(structures))
+	return slices.DeleteFunc(structures, func(s Structure) bool {
+		if seen[s.Name] {
+			return true
+		}
+		seen[s.Name] = true
+		return false
+	})
 }
 
 // TuningStructures lists one variant of each structure that has a parameter per value of its grid, named
@@ -114,6 +132,29 @@ func skipListMaxLevel(levelOdds int) int {
 	return level
 }
 
+// LevelMapStructures lists the structures of Structures with a price -> level hash map in front of them
+// (ds/hashindex, benchmark_ideas.md idea 4), named <structure>+map: the book finds an existing level in the map, and
+// touches the structure only to create or remove a level and for the best price. Comparing <structure> with
+// <structure>+map shows what the map costs or saves. The array is in the list as it is, without a map: its Get is
+// already an index into a slot, so a map would only add a second lookup.
+func LevelMapStructures() []Structure {
+	var structures []Structure
+	for _, s := range Structures() {
+		if s.Name == arrayName {
+			structures = append(structures, s)
+			continue
+		}
+		initializer := s.Initializer
+		structures = append(structures, Structure{
+			Name: s.Name + "+map",
+			Initializer: func(bestIsMax bool) orderbook.PriceLevels {
+				return hashindex.New(initializer(bestIsMax))
+			},
+		})
+	}
+	return structures
+}
+
 // Structures lists every price-level structure that is benchmarked. google/btree (ds/googlebtree, the one the app
 // uses) is not one of them: it is only the reference for the correctness tests of the others.
 func Structures() []Structure {
@@ -128,7 +169,7 @@ func Structures() []Structure {
 		{Name: "skiplist", Initializer: skipList(skipListLevelOdds)},
 		// The whole Nasdaq grid for every symbol: no range is known in advance. A price off the grid (from $1 up but
 		// not in whole cents) makes Put panic.
-		{Name: "array", Initializer: func(bool) orderbook.PriceLevels {
+		{Name: arrayName, Initializer: func(bool) orderbook.PriceLevels {
 			return array.New[*orderbook.PriceLevel](
 				array.Segment{MinKey: minPrice, MaxKey: oneDollar - 1, Tick: 1},
 				array.Segment{MinKey: oneDollar, MaxKey: maxPrice, Tick: centTick},

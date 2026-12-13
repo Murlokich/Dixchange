@@ -10,7 +10,8 @@
 // does not use the modes or their arguments, but writes its result the same way.
 //
 // bench list <set> prints the names of a set of structures, one per line, for scripts: regular (replay.Structures,
-// the benchmarked ones) or tuning (replay.TuningStructures, the parameter grid).
+// the benchmarked ones), levelmap (replay.LevelMapStructures, the same with a price -> level hash map, "+map") or
+// tuning (replay.TuningStructures, the parameter grid).
 //
 // Every mode runs the same way: warmup replays first, through the mode itself, their results thrown away; then the
 // measured passes. A pass is one replay of the symbol's day into a new book; the number of passes is fixed per symbol
@@ -104,7 +105,7 @@ func (c config) out() string {
 func usage() string {
 	return "usage: bench <mode> <structure> <symbol> <warmup> <tag> <dir>\n" +
 		memoryUsage() + "\n" +
-		"       bench list regular|tuning\n" +
+		"       bench list regular|levelmap|tuning\n" +
 		"  mode       what is measured: " + strings.Join(modeNames(), ", ") + "\n" +
 		"  structure  price-level structure, e.g. rbtree\n" +
 		"  symbol     symbol, e.g. AMZN\n" +
@@ -148,10 +149,12 @@ func listStructures(w io.Writer, set string) error {
 	switch set {
 	case "regular":
 		structures = replay.Structures()
+	case "levelmap":
+		structures = replay.LevelMapStructures()
 	case "tuning":
 		structures = replay.TuningStructures()
 	default:
-		return fmt.Errorf("no structure set %q (have: regular, tuning)\n%s", set, usage())
+		return fmt.Errorf("no structure set %q (have: regular, levelmap, tuning)\n%s", set, usage())
 	}
 	var b strings.Builder
 	for _, s := range structures {

@@ -77,6 +77,12 @@ number of indirect calls per operation.
 - Fairness: every structure with the map or none in one comparison; run each structure both
   ways ("structure only" vs "map + structure"). The array already has O(1) `Get`, so the map
   should help it least, or cost it.
+- Implemented (11 Dec 2026), not measured yet: `ds/hashindex` wraps any `ds.OrderedMap`
+  (`Get` reads only the map; `Put`/`Delete` change both; `Min`/`Max`/`Len` are the
+  structure's), so the book code is unchanged. In the replay each structure except the array
+  (its `Get` is already an index; the `levelmap` set takes it plain) has a `+map` variant (`replay.LevelMapStructures`, `bench list levelmap`, `STRUCTURE_SET=levelmap`);
+  all of them pass `make validate-replay`, and the `ds` tests and fuzzing cover the wrapper.
+  Cost of the wrapper itself: one more indirect call on `Put`/`Delete`/`Min`/`Max`.
 
 ## Idea 5: cached best price level in the book (implemented 6 Dec 2026, always on)
 

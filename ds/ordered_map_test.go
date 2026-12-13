@@ -10,6 +10,7 @@ import (
 	"github.com/Murlokich/Dixchange/ds/array"
 	"github.com/Murlokich/Dixchange/ds/avltree"
 	"github.com/Murlokich/Dixchange/ds/btree"
+	"github.com/Murlokich/Dixchange/ds/hashindex"
 	"github.com/Murlokich/Dixchange/ds/rbtree"
 	"github.com/Murlokich/Dixchange/ds/skiplist"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,16 @@ var implementations = []struct {
 			array.Segment{MinKey: arrayMinKey, MaxKey: arraySplitKey, Tick: 1},
 			array.Segment{MinKey: arraySplitKey + 1, MaxKey: arrayMaxKey, Tick: 1},
 		)
+	}},
+	// a hash index in front of a structure (the order book's "+map" variants): Get reads only the index
+	{name: "rbtree+map", create: func() orderedMap {
+		return hashindex.New(rbtree.New[int64, string]())
+	}},
+	{name: "btree t=8+map", create: func() orderedMap {
+		return hashindex.New(btree.New[int64, string](8))
+	}},
+	{name: "skiplist descending+map", create: func() orderedMap {
+		return hashindex.New(skiplist.New[int64, string](skipListMaxLevel, skipListLevelOdds, skipListSeed, false))
 	}},
 }
 
