@@ -17,7 +17,7 @@
 // measured passes. A pass is one replay of the symbol's day into a new book; the number of passes is fixed per symbol
 // (see passesOf), so that every run measures roughly the same number of events. Outside the measurement, each pass
 // first applies the events up to replay.MeasuredFromSeq to its new book (AMZN's first 10%, none for the other symbols),
-// and the previous book is garbage collected and its memory returned to the OS (debug.FreeOSMemory). The mode owns the
+// built on the previous book's memory after a GC collected it (see openingBook). The mode owns the
 // measured replays: its loop and what it measures around or inside it. Nothing is checked: the events are applied with
 // replay.Apply and the trades are ignored (validation is cmd/validate); an error from Apply ends the run.
 //
@@ -33,7 +33,6 @@ import (
 	"log"
 	"os"
 	"runtime"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -196,16 +195,19 @@ func benchEvents(cfg config, events []replay.Event) (result, error) {
 	return res, nil
 }
 
-// openingBook creates a book, applies the events before the measured ones to it and then runs debug.FreeOSMemory, which
-// collects the previous replay's book and the garbage of the events just applied, and returns the freed memory to the
-// OS. So every replay starts from the same heap: its book just before the measured events. A plain runtime.GC leaves
-// that return to the runtime's background scavenger, which then runs during the measured replay: with the array's
-// ~320 MB per book that slowed the measured replay by up to ~50% (IREZ, 7 Dec 2026).
+// openingBook creates a book and applies the events before the measured ones to it. A GC first collects the previous
+// replay's book, so the new book is built on that freed memory, which the process still holds and has already
+// touched; a second GC collects the garbage of the events just applied. So every replay starts from the same heap,
+// its book just before the measured events, and its memory is already in RAM: only the warm-up replay pays the page
+// faults of touching it the first time, as a real engine would once at startup. Returning the freed memory to the OS
+// instead (debug.FreeOSMemory, used until 13 Dec 2026) made every pass fault the array's ~320 MB in again inside the
+// measured window: IREZ on the array 76k instead of 3.3k faults, p99.9 ~2,250 instead of ~480 ns, ~10% slower.
 func openingBook(structure replay.Structure, before []replay.Event, symbol string) (replay.OrderBook, error) {
+	runtime.GC()
 	book := structure.NewBook()
 	if err := replayAll(book, before, symbol); err != nil {
 		return nil, fmt.Errorf("before the measured events: %w", err)
 	}
-	debug.FreeOSMemory()
+	runtime.GC()
 	return book, nil
 }

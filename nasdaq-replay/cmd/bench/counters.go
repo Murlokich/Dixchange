@@ -20,10 +20,10 @@ type hwCounter struct {
 	pmu    bool // a hardware event: opened on the P-core counter unit (see corePMU)
 }
 
-// hwCounters are the counted events, all in one group, so they are switched and read together. The six hardware
-// events fit the P-core's programmable counters at once; the two scheduler events are counted by the kernel and need
-// no counter. Only user-space work is counted: the kernel's (page faults, system calls) is not.
-func hwCounters() []hwCounter {
+// hardwareCounters are the CPU's events, in one group, so they are switched and read together; the six fit the
+// P-core's programmable counters at once. Only user-space work is counted: the kernel's (page faults, system calls) is
+// not.
+func hardwareCounters() []hwCounter {
 	cacheMiss := func(cache uint64) uint64 {
 		return cache | unix.PERF_COUNT_HW_CACHE_OP_READ<<8 | unix.PERF_COUNT_HW_CACHE_RESULT_MISS<<16
 	}
@@ -34,6 +34,15 @@ func hwCounters() []hwCounter {
 		{"hw_llc_load_misses", unix.PERF_TYPE_HW_CACHE, cacheMiss(unix.PERF_COUNT_HW_CACHE_LL), true},
 		{"hw_dtlb_load_misses", unix.PERF_TYPE_HW_CACHE, cacheMiss(unix.PERF_COUNT_HW_CACHE_DTLB), true},
 		{"hw_branch_misses", unix.PERF_TYPE_HARDWARE, unix.PERF_COUNT_HW_BRANCH_MISSES, true},
+	}
+}
+
+// schedulerCounters are the kernel's scheduler events for the replay's thread, in their own group: how often it was
+// taken off its core and how often it moved to another one. Both happen in the kernel, so this group counts kernel
+// work too (a user-space-only count is always 0), which needs kernel.perf_event_paranoid 1 or lower; with 2 only the
+// hardware group opens.
+func schedulerCounters() []hwCounter {
+	return []hwCounter{
 		{"sched_cpu_migrations", unix.PERF_TYPE_SOFTWARE, unix.PERF_COUNT_SW_CPU_MIGRATIONS, false},
 		{"sched_context_switches", unix.PERF_TYPE_SOFTWARE, unix.PERF_COUNT_SW_CONTEXT_SWITCHES, false},
 	}
@@ -66,24 +75,26 @@ type hwGroup struct {
 	buf      []byte
 }
 
-// openHWGroup opens the counters, disabled, for the calling thread. It fails if the kernel does not allow it (the
-// kernel.perf_event_paranoid setting must be 2 or lower) or an event does not exist on this CPU.
-func openHWGroup() (*hwGroup, error) {
+// openHWGroup opens the counters as one group, disabled, for the calling thread. It fails if the kernel does not allow
+// it (kernel.perf_event_paranoid: 2 or lower for hardware events, 1 or lower for the scheduler ones) or an event does
+// not exist on this CPU. Hardware events count user space only, the scheduler events the kernel too.
+func openHWGroup(counters []hwCounter) (*hwGroup, error) {
 	pmu, err := corePMU()
 	if err != nil {
 		return nil, fmt.Errorf("counter unit of the P-cores: %w", err)
 	}
-	g := &hwGroup{counters: hwCounters()}
+	g := &hwGroup{counters: counters}
 	for i, c := range g.counters {
 		attr := unix.PerfEventAttr{
 			Type:        c.typ,
 			Size:        uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
 			Config:      c.config,
 			Read_format: unix.PERF_FORMAT_GROUP | unix.PERF_FORMAT_TOTAL_TIME_ENABLED | unix.PERF_FORMAT_TOTAL_TIME_RUNNING,
-			Bits:        unix.PerfBitExcludeKernel | unix.PerfBitExcludeHv,
+			Bits:        unix.PerfBitExcludeHv,
 		}
 		if c.pmu {
 			attr.Config |= pmu << 32 //nolint:mnd // the extended type sits in the upper 32 bits of config
+			attr.Bits |= unix.PerfBitExcludeKernel
 		}
 		leader := -1
 		if i == 0 {
@@ -152,6 +163,64 @@ func (g *hwGroup) close() error {
 	var errs []error
 	for _, fd := range g.fds {
 		errs = append(errs, unix.Close(fd))
+	}
+	return errors.Join(errs...)
+}
+
+// cpuCounters are the groups that could be opened (scheduler, then hardware) and why the others could not. A group the
+// kernel does not allow is left out and the run goes on without its metrics.
+type cpuCounters struct {
+	groups  []*hwGroup
+	missing []string
+}
+
+func openCPUCounters() *cpuCounters {
+	c := &cpuCounters{}
+	for _, counters := range [][]hwCounter{schedulerCounters(), hardwareCounters()} {
+		g, err := openHWGroup(counters)
+		if err != nil {
+			c.missing = append(c.missing, err.Error())
+			continue
+		}
+		c.groups = append(c.groups, g)
+	}
+	return c
+}
+
+// enable switches the groups on, the hardware group last, right before the clock starts; disable switches them off in
+// the reverse order, the hardware group first.
+func (c *cpuCounters) enable() error {
+	var errs []error
+	for _, g := range c.groups {
+		errs = append(errs, g.enable())
+	}
+	return errors.Join(errs...)
+}
+
+func (c *cpuCounters) disable() error {
+	var errs []error
+	for i := len(c.groups) - 1; i >= 0; i-- {
+		errs = append(errs, c.groups[i].disable())
+	}
+	return errors.Join(errs...)
+}
+
+func (c *cpuCounters) metrics() ([]metric, error) {
+	var out []metric
+	for _, g := range c.groups {
+		m, err := g.metrics()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m...)
+	}
+	return out, nil
+}
+
+func (c *cpuCounters) close() error {
+	var errs []error
+	for _, g := range c.groups {
+		errs = append(errs, g.close())
 	}
 	return errors.Join(errs...)
 }

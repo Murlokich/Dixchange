@@ -67,7 +67,7 @@ bench-replay: ## Measure one replay: make bench-replay MODE=throughput STRUCTURE
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@$(if $(CPUS),taskset -c $(CPUS)) ./bin/bench $(MODE) $(STRUCTURE) $(SYMBOL) $(WARMUP) "$$TAG" $(or $(DIR),nasdaq-replay/results/final)
 
-bench-throughput: ## Throughput (time, GC counters, CPU counters of the replay thread) of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/final/throughput.csv; TAG="what it tests" labels the runs; CPU counters need kernel.perf_event_paranoid <= 2
+bench-throughput: ## Throughput (time, GC counters, CPU counters of the replay thread) of every symbol x structure in ROUNDS shuffled rounds (default 5), into nasdaq-replay/results/final/throughput.csv; TAG="what it tests" labels the runs; CPU counters need kernel.perf_event_paranoid <= 2 (<= 1 for the scheduler events)
 	@go build -o bin/bench ./nasdaq-replay/cmd/bench
 	@./nasdaq-replay/bench.sh
 

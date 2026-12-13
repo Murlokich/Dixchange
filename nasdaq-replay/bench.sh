@@ -24,8 +24,13 @@ CPUS=${CPUS:-}
 # The bench binary to run; another build can be compared with the current one (e.g. a build of an earlier commit).
 BENCH=${BENCH:-./bin/bench}
 
-# The structure names come from bench itself (replay.Structures, LevelMapStructures or TuningStructures).
-mapfile -t STRUCTURES < <("$BENCH" list "$STRUCTURE_SET")
+# The structure names come from bench itself (replay.Structures, LevelMapStructures or TuningStructures). STRUCTURES
+# overrides them, space-separated (e.g. STRUCTURES=array to rerun only the array).
+if [[ -n ${STRUCTURES:-} ]]; then
+	read -r -a STRUCTURES <<<"$STRUCTURES"
+else
+	mapfile -t STRUCTURES < <("$BENCH" list "$STRUCTURE_SET")
+fi
 # SYMBOLS overrides the symbols, space-separated. VYM is in the input too but not in the default: it is only for
 # tuning structure parameters (see nasdaq-data/eda.ipynb). bench rejects any name it does not know.
 read -r -a SYMBOLS <<<"${SYMBOLS:-AMZN BMNR B IREZ NVDQ}"

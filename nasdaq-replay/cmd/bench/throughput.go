@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Murlokich/Dixchange/nasdaq-replay/replay"
@@ -21,11 +22,12 @@ import (
 // It also counts CPU events of the replay's own thread (see counters.go): the counters are switched on right before
 // the clock starts and off right after it stops, inside the GC reads, and read once at the end. The replay goroutine
 // stays on one OS thread for the whole run (runtime.LockOSThread), since the counters follow a thread, not a
-// goroutine. If the kernel does not allow the counters, the run goes on without them and says so.
+// goroutine. The hardware and the scheduler events are separate groups: a group the kernel does not allow is left out
+// and the run goes on without it, saying why.
 func runThroughput(newBook bookFunc, passes int, events []replay.Event, symbol string) (result, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	hw, hwErr := openHWGroup()
+	hw := openCPUCounters()
 
 	var elapsed time.Duration
 	gc := newGCRecorder()
@@ -60,12 +62,15 @@ func runThroughput(newBook bookFunc, passes int, events []replay.Event, symbol s
 	summary := formatMetrics(metrics) + "\n  " + formatMetrics(gcMetrics)
 	metrics = append(metrics, gcMetrics...)
 
-	if hwErr != nil {
-		return result{metrics: metrics, summary: summary + "\n  no CPU counters: " + hwErr.Error()}, nil
-	}
 	hwMetrics, err := hw.metrics()
 	if err = errors.Join(err, hw.close()); err != nil {
 		return result{}, err
 	}
-	return result{metrics: append(metrics, hwMetrics...), summary: summary + "\n  " + formatMetrics(hwMetrics)}, nil
+	if len(hwMetrics) > 0 {
+		summary += "\n  " + formatMetrics(hwMetrics)
+	}
+	if len(hw.missing) > 0 {
+		summary += "\n  counters left out: " + strings.Join(hw.missing, "; ")
+	}
+	return result{metrics: append(metrics, hwMetrics...), summary: summary}, nil
 }
