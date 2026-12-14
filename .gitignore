@@ -11,8 +11,10 @@
 # Binaries built by make (bench-replay)
 bin/
 
-# Benchmark results; not published yet
-nasdaq-replay/results/
+# Benchmark results; only the final results are published
+nasdaq-replay/results/*
+!nasdaq-replay/results/final/
+nasdaq-replay/results/final/profiles/
 # Personal checklist for running the benchmarks
 nasdaq-replay/RUNNING.md
 
@@ -52,3 +54,5 @@ recovery.md
 
 nasdaq-data/.venv/
 nasdaq-data/data/
+
+commands.txt
